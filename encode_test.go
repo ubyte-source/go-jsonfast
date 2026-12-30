@@ -119,7 +119,8 @@ func TestBuilderAddValueElementWritesNullPastMaxDepth(t *testing.T) {
 // Nesting of the cycle fixtures: a cycle past the frames appendValue keeps inline.
 const deepCycle = documentedOpenValues + 4
 
-// cycle is a value that holds itself and the text the value writers write for it.
+// cycle is a value that holds itself, or one that does, and the text the value
+// writers write for it.
 type cycle struct {
 	v    any
 	want string
@@ -149,17 +150,21 @@ func cycles() []cycle {
 	twin["a"], twin["b"] = twin, twin
 	deep := map[string]any{}
 	at = deep
+	nested := any([]any{})
 	for range deepCycle - 1 {
-		next := map[string]any{}
-		at[plainText], at = []any{next, deep}, next
+		next, level := map[string]any{}, []any{nil, at, nil}
+		level[0], level[2] = next, level
+		at[plainText], at = level, next
+		nested = []any{nested}
 	}
 	at[plainText] = deep
 	link := nest(`{"`+plainText+`":[`, "", "", deepCycle-1)
 	return []cycle{
 		{slice, nullElement}, {loop, `{"plain":null}`}, {outer, `{"a":[null]}`},
 		{ring, nest(`{"`+plainText+`":`, litNull, "}", deepCycle)},
+		{[]any{nested, slice}, "[" + arrays(deepCycle) + "," + nullElement + "]"},
 		{fork, "[null,null]"}, {twin, `{"a":null,"b":null}`},
-		{deep, link + `{"plain":null}` + strings.Repeat(",null]}", deepCycle-1)},
+		{deep, link + `{"plain":null}` + strings.Repeat(",null,null]}", deepCycle-1)},
 	}
 }
 
@@ -243,15 +248,16 @@ func TestValueEncoderBucketSpreadsContainers(t *testing.T) {
 }
 
 // chainedFrames is how many open frames share the one bucket of
-// TestValueEncoderOnPathWalksTheWholeBucketChain.
+// TestValueEncoderOnPathWalksTheBucketChainAndNoOtherFrame, before one that is in none.
 const chainedFrames = 3
 
-func TestValueEncoderOnPathWalksTheWholeBucketChain(t *testing.T) {
+func TestValueEncoderOnPathWalksTheBucketChainAndNoOtherFrame(t *testing.T) {
 	e := valueEncoder{buckets: make([]int, 1)}
 	for ptr := range uintptr(chainedFrames) {
 		e.open = append(e.open, encodeFrame{id: containerID{ptr: ptr + 1}})
 		e.file(len(e.open) - 1)
 	}
+	e.open = append(e.open, encodeFrame{id: containerID{ptr: chainedFrames + 1}})
 	for ptr := range uintptr(chainedFrames + 1) {
 		id := containerID{ptr: ptr + 1}
 		if got, filed := e.onPath(id), ptr < chainedFrames; got != filed {
@@ -450,6 +456,7 @@ func TestCompareWrittenReadsRejectedBytesAsReplacement(t *testing.T) {
 		{"a", "a\xff", -1}, {"é", "e", 1}, {"a~", "a\x7f", -1}, {plainText, plainText, 0},
 		{"\xc3\xa9", "\xc3A", -1}, {"\xe2\x82\xac", "\xe2\x82\xad", -1}, {"x\xff\xfey", "x" + replacement + "\x80y", 0},
 		{"\xe2\x82\xac", "\xe2\x82", -1}, {"\xe2\x82", "\xef\xbf\xbd\xef\xbf\xbd", 0}, {"az", "za", -1},
+		{"\xffa", replacement + "b", -1},
 	} {
 		if got := compareWritten(tc.a, tc.b); got != tc.want {
 			t.Errorf("compareWritten(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
@@ -458,6 +465,18 @@ func TestCompareWrittenReadsRejectedBytesAsReplacement(t *testing.T) {
 			t.Errorf("compareWritten(%q, %q) = %d, want %d", tc.b, tc.a, got, -tc.want)
 		}
 	}
+}
+
+func TestCompareWrittenCostIsLinearInContinuationBytes(t *testing.T) {
+	run := func(n int) func() {
+		a, b := strings.Repeat("\x80", n), strings.Repeat("\x80", n+1)
+		return func() {
+			if got := compareWritten(a, b); got != -1 {
+				t.Errorf("compareWritten of %d and %d rejected bytes = %d, want -1", n, n+1, got)
+			}
+		}
+	}
+	assertCost(t, run(levelText), run(costScale*levelText), costScale)
 }
 
 func FuzzCompareWritten(f *testing.F) {
