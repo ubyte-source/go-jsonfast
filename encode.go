@@ -273,14 +273,9 @@ func writtenAlike(a, b string) bool {
 }
 
 // compareWritten compares the names x and y by rune, each byte utf8 rejects read as
-// U+FFFD. Equal bytes read alike, so it passes their common run at once and decodes
-// runes only from the start of the one where the names part.
+// U+FFFD.
 func compareWritten(x, y string) int {
-	for {
-		p := commonRunes(x, y)
-		if x, y = x[p:], y[p:]; x == "" || y == "" {
-			return cmp.Compare(len(x), len(y))
-		}
+	for x != "" && y != "" {
 		rx, sx := utf8.DecodeRuneInString(x)
 		ry, sy := utf8.DecodeRuneInString(y)
 		if rx != ry {
@@ -288,25 +283,5 @@ func compareWritten(x, y string) int {
 		}
 		x, y = x[sx:], y[sy:]
 	}
-}
-
-// commonRunes returns the length of the longest common prefix of a and b that
-// ends where a rune of each starts, or ends.
-func commonRunes(a, b string) int {
-	p := min(len(a), len(b))
-	for i := range p {
-		if a[i] != b[i] {
-			p = i
-			break
-		}
-	}
-	for p > 0 && (inRune(a, p) || inRune(b, p)) {
-		p--
-	}
-	return p
-}
-
-// inRune reports whether s[i] is a byte that continues a rune.
-func inRune(s string, i int) bool {
-	return i < len(s) && !utf8.RuneStart(s[i])
+	return cmp.Compare(len(x), len(y))
 }
