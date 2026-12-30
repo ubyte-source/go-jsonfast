@@ -2,6 +2,8 @@ package jsonfast
 
 import (
 	"bytes"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -67,6 +69,7 @@ func decodedTokens() []decodeCase {
 		{quoted(long + `\t`), long + "\t", true},
 		{quoted(`\n` + long + `\"` + long), "\n" + long + `"` + long, true},
 		{`"\ud800xudc00"`, "\uFFFDxudc00", true},
+		{`"\ud800!udc00"`, "\uFFFD!udc00", true},
 	}
 }
 
@@ -78,6 +81,7 @@ func malformedTokens() []decodeCase {
 		{quote, "", false},
 		{`"abc`, "", false},
 		{`abc"`, "", false},
+		{`!abc"`, "", false},
 		{`123`, "", false},
 		{litNull, "", false},
 		{` "a"`, "", false},
@@ -345,30 +349,34 @@ func TestArenaTokenAtDecodesTheStringsOfADocumentIntoItsFirstChunk(t *testing.T)
 }
 
 func TestArenaTokenAtMovesAStringThatOutgrowsItsRoom(t *testing.T) {
-	var a arena
-	firstToken := []byte(`"a\nb"`)
-	first, _, _ := tokenAt(&a, firstToken, 0, len(firstToken), anyBody)
 	long := strings.Repeat("x", longRun)
-	data := []byte(`"\t` + long + `"`)
-	value, end, st := tokenAt(&a, data, 0, 1, anyBody)
-	if want := "\t" + long; string(value) != want || end != len(data) || cap(a.buf) != len(want) {
-		t.Fatalf("a token past the room = %q, %d, %d in a chunk of %d, want %q, %d moved to one of %d",
-			value, end, st, cap(a.buf), want, len(data), len(want))
-	}
-	chunk := cap(a.buf)
-	value, _, st = tokenAt(&a, []byte(`"\n"`), 0, len(`"\n"`), anyBody)
-	if string(value) != "\n" || cap(a.buf) != 2*chunk {
-		t.Fatalf("a token past a full chunk of %d = %q, %d in a chunk of %d, want a doubled chunk",
-			chunk, value, st, cap(a.buf))
-	}
-	if string(first) != lineAB {
-		t.Fatalf("moving a later string rewrote the first to %q, want %q", first, lineAB)
+	for _, tc := range []struct{ body, want string }{
+		{`\t` + long, "\t" + long}, {long + `\t`, long + "\t"}, {long + `\u00e9`, long + "é"},
+	} {
+		var a arena
+		firstToken := []byte(`"a\nb"`)
+		first, _, _ := tokenAt(&a, firstToken, 0, len(firstToken), anyBody)
+		data := []byte(quoted(tc.body))
+		value, end, st := tokenAt(&a, data, 0, 1, anyBody)
+		if string(value) != tc.want || end != len(data) || cap(a.buf) != len(tc.want) {
+			t.Fatalf("a token past the room = %q, %d, %d in a chunk of %d, want %q, %d moved to one of %d",
+				value, end, st, cap(a.buf), tc.want, len(data), len(tc.want))
+		}
+		chunk := cap(a.buf)
+		value, _, st = tokenAt(&a, []byte(`"\n"`), 0, len(`"\n"`), anyBody)
+		if string(value) != "\n" || cap(a.buf) != 2*chunk {
+			t.Fatalf("a token past a full chunk of %d = %q, %d in a chunk of %d, want a doubled chunk",
+				chunk, value, st, cap(a.buf))
+		}
+		if string(first) != lineAB {
+			t.Fatalf("moving a later string rewrote the first to %q, want %q", first, lineAB)
+		}
 	}
 	const body = "\n123"
 	var fit arena
 	fit.buf = make([]byte, 0, len(body))
 	token := []byte(`"\n123"`)
-	if value, _, _ = tokenAt(&fit, token, 0, len(body), anyBody); string(value) != body || cap(fit.buf) != len(body) {
+	if value, _, _ := tokenAt(&fit, token, 0, len(body), anyBody); string(value) != body || cap(fit.buf) != len(body) {
 		t.Fatalf("a token that fills its room = %q in a chunk of %d, want %q kept in one of %d",
 			value, cap(fit.buf), body, len(body))
 	}
@@ -535,6 +543,34 @@ func TestHex4MatchesStrconv(t *testing.T) {
 	}
 }
 
+// benchHex4 times read on the digits of the escape of the euro sign.
+func benchHex4(b *testing.B, read func(in []byte) (rune, bool)) {
+	b.Helper()
+	in := []byte("20aC")
+	if got, ok := read(in); got != '€' || !ok {
+		b.Fatalf("read(%q) = %#x, %v, want %#x, true", in, got, ok, '€')
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(in)))
+	for b.Loop() {
+		_, _ = read(in)
+	}
+}
+
+func BenchmarkHex4(b *testing.B) {
+	benchHex4(b, hex4)
+}
+
+// BenchmarkHex4HexDecode reads the digits of BenchmarkHex4 with hex.Decode, which hex4
+// stands in for.
+func BenchmarkHex4HexDecode(b *testing.B) {
+	benchHex4(b, func(in []byte) (rune, bool) {
+		var unit [hexEscapeDigits / 2]byte
+		_, err := hex.Decode(unit[:], in)
+		return rune(binary.BigEndian.Uint16(unit[:])), err == nil
+	})
+}
+
 func TestEqualStringComparesDecodedContent(t *testing.T) {
 	for _, tc := range decodeCases() {
 		if got := EqualString(tc.raw, tc.want); got != tc.ok {
@@ -561,12 +597,14 @@ func TestEqualStringRejectsWhatIsNotItsDecoding(t *testing.T) {
 		{loneHigh, "\xed\xa0\x80"},
 		{"\"a\xffb\"", "a\xffb"},
 		{`xab"`, "ab"},
+		{`!ab"`, "ab"},
 		{`x`, ""},
 		{``, ""},
 		{quote, ""},
 		{`"ab`, "ab"},
 		{`"xy`, "xyz"},
 		{`"a\qb"`, "aqb"},
+		{`"\n"`, "\t"},
 		{`"\u00e9"`, "e"},
 		{`"\u00e9"`, "é!"},
 		{`"café"`, "cafe"},
@@ -603,6 +641,21 @@ func TestEqualStringRejectsRawControlBytes(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestEqualStringSettlesADifferentFirstByteAtOnce(t *testing.T) {
+	const compares = 1 << 10
+	run := func(size int) func() {
+		raw := quoted(strings.Repeat("s", size))
+		return func() {
+			for range compares {
+				if EqualString(raw, "tenant") || EqualString(raw, "host") {
+					t.Fatalf("EqualString of %d s and tenant or host = true, want false", size)
+				}
+			}
+		}
+	}
+	assertCost(t, run(wordSize), run(levelText), 1)
 }
 
 func TestEqualStringAllocs(t *testing.T) {
@@ -659,7 +712,7 @@ func TestMatchedPrefixStopsPastTheRunThatDiffers(t *testing.T) {
 		{`"c\nd"`, "c\nd", quote, true},
 		{`"cd`, "cd", "", false},
 		{"\"g\x01\"", "g", "\x01\"", false},
-		{`"c\nd"`, "cx", `d"`, false},
+		{`"cc\nd"`, "ccx", `d"`, false},
 		{`"e\qf"`, "e", `\qf"`, false},
 		{"\"e\xfff\"", "e", `f"`, false},
 		{`"\ud83d\ude00"`, "\U0001F600", quote, true},
