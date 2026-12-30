@@ -117,7 +117,7 @@ func validityCases() []validityCase {
 		{`{,}`, false}, {objectTrail, false}, {`{"a" 1}`, false}, {`{"a"}`, false},
 		{`{"a":}`, false}, {`{"a":1 "b":2}`, false}, {`{1:2}`, false}, {`{a:1}`, false},
 		{`{"a"::1}`, false}, {`{"a":1:2}`, false}, {`[01]`, false}, {`[1.]`, false},
-		{`[.5]`, false}, {`[+1]`, false}, {`[1e]`, false}, {`[-]`, false}, {`[tru]`, false},
+		{`[.5]`, false}, {`[+1]`, false}, {`[1e]`, false}, {`[1e,5]`, false}, {`[-]`, false}, {`[tru]`, false},
 		{`[truex]`, false}, {`[nul]`, false}, {`[NaN]`, false}, {`["\x"]`, false},
 		{`["\u12g4"]`, false}, {`["\u00"]`, false}, {`["\`, false}, {`["abc`, false},
 		{"[\"a\x01\"]", false}, {"[\"a\n\"]", false}, {"[\xff]", false}, {"\xef\xbb\xbf{}", false},

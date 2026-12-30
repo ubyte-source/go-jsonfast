@@ -157,7 +157,7 @@ func TestSlotAtGivesEachStructuralByteASlotOfItsOwn(t *testing.T) {
 func TestKindStackSpillsOnlyTheLevelsPastItsInlineWords(t *testing.T) {
 	for _, tc := range []struct{ levels, words int }{
 		{inlineLevels + 1, 1}, {inlineLevels + kindWordBits, 1}, {inlineLevels + kindWordBits + 1, 2},
-		{inlineLevels + 2*kindWordBits, 2},
+		{inlineLevels + 2*kindWordBits, 2}, {2*inlineLevels + 1, inlineKindWords + 1},
 	} {
 		var s kindStack
 		for depth := range tc.levels {

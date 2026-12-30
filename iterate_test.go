@@ -21,7 +21,7 @@ func objectMalformed() []string {
 		`{"a":1,"`, objectTrail, `{"a":1, }`, `{,}`, `{"a":1} x`, `{"a":1}}`,
 		`{"a":1}{"b":2}`, `{"a":"\q"}`, `{"\x":1}`, "{\"a\x01\":1}", `{"a":tru}`,
 		`{"a":01}`, `{"a":{"b":1}`, `{"a":"b}`, `{"a":1;"b":2}`, `{"a";1}`, `{} x`,
-		`{"a"`, `{"a" `, `{:1}`, "{\"\t:1}",
+		`{"a"`, `{"a" `, `{:1}`, `{!a":1}`, "{\"\t:1}", `{"a":1!"b":2}`, `"b":1`,
 	}
 }
 
@@ -361,8 +361,16 @@ func TestIterateMembersFollowsTheIterateFieldsContract(t *testing.T) {
 			t.Errorf("IterateMembers(%q) = %v, want the callback error", doc, err)
 		}
 	}
-	if err := IterateMembers(`{"a":1,"a":}`, func(_, _ string) error { return nil }); !is(err, ErrMalformed) {
-		t.Errorf("IterateMembers = %v, want ErrMalformed: a member is read whole before its name counts", err)
+	for _, doc := range []string{`{"a":1,"a":}`, `{1:2}`} {
+		err := IterateMembers(doc, func(name, _ string) error {
+			if name != "a" {
+				return errStop
+			}
+			return nil
+		})
+		if !is(err, ErrMalformed) {
+			t.Errorf("IterateMembers(%q) = %v, want ErrMalformed, a member read whole before its name", doc, err)
+		}
 	}
 }
 
@@ -589,7 +597,8 @@ func TestIterateObjectFindsTheMalformedTailAfterARepeat(t *testing.T) {
 		{"{\"a\":1,\"a\":2,\"\xff\":3}", 1, ErrMalformed},
 		{`{"a":1,"a":2,"b" 3}`, 1, ErrMalformed},
 		{`{"a":1,"a":2,"b"`, 1, ErrMalformed},
-		{`{"a":1,"a":2,3:3}`, 1, ErrMalformed},
+		{`{"a":1,"a":2,3b":3}`, 1, ErrMalformed},
+		{`{"a":1,"a":2,!b":3}`, 1, ErrMalformed},
 		{`{"a":1,"a":2,"b":3,}`, 1, ErrMalformed},
 		{`{"a":1,"a":2 "b":3}`, 1, ErrMalformed},
 		{`{"a":1,"a":2,"b":"\udc00"}`, 1, ErrMalformed},
@@ -632,25 +641,30 @@ func TestIterateObjectAllocs(t *testing.T) {
 	assertAllocs(t, escapedChunks, func() { noError(t, IterateObject(escaped, MaxDepth, fn)) })
 	spill := []byte(manyMembers(documentedInlineNames+1, -1))
 	assertAllocs(t, spillAllocs, func() { noError(t, IterateObject(spill, MaxDepth, fn)) })
-	// After a repeat no name is decoded, and one walker checks every value.
-	afterRepeat := []byte(`{"a":1,"a":1,` + strings.TrimPrefix(string(escaped), "{"))
-	assertAllocs(t, 0, func() {
-		if err := IterateObject(afterRepeat, MaxDepth, fn); !is(err, ErrDuplicateName) {
-			t.Fatalf("IterateObject after a repeat = %v, want ErrDuplicateName", err)
-		}
-	})
 	fields := make([]string, documentedInlineNames)
 	for i := range fields {
 		fields[i] = `"k` + strconv.Itoa(i) + `":` + arrays(inlineLevels+1)
 	}
 	deep := []byte("{" + strings.Join(fields, ",") + "}")
 	assertAllocs(t, 1, func() { noError(t, IterateObject(deep, MaxDepth, fn)) })
-	refused := []byte(`{` + refusedLate() + `:1}`)
-	assertAllocs(t, 0, func() {
-		if err := IterateObject(refused, MaxDepth, fn); !is(err, ErrMalformed) {
-			t.Fatalf("IterateObject(%.12q) = %v, want ErrMalformed", refused, err)
-		}
-	})
+	for _, tc := range []struct {
+		doc  string
+		want error
+	}{
+		// After a repeat no name is decoded, and one walker checks every value once.
+		{`{"a":1,"a":1,` + strings.TrimPrefix(string(escaped), "{"), ErrDuplicateName},
+		{`{"a":1,"a":1,"b":` + arrays(inlineLevels) + `,"c" 1}`, ErrMalformed},
+		{`{"a":1,"a":1,"b":` + arrays(inlineLevels) + `,x}`, ErrMalformed},
+		{`{"a":1,"a":1,"b":` + arrays(inlineLevels) + `,"\ud800":1}`, ErrMalformed},
+		{`{` + refusedLate() + `:1}`, ErrMalformed},
+	} {
+		refused := []byte(tc.doc)
+		assertAllocs(t, 0, func() {
+			if err := IterateObject(refused, MaxDepth, fn); !is(err, tc.want) {
+				t.Fatalf("IterateObject(%.24q) = %v, want %v", refused, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestIterateObjectChecksTheValuesAfterARepeatUnderItsBound(t *testing.T) {
@@ -840,6 +854,20 @@ func TestIterateDocumentAllocs(t *testing.T) {
 	heapSets := []byte(leveled(documentedNameSets+2, func(int) bool { return true }))
 	assertAllocs(t, 0, func() { noError(t, IterateDocument(inlineSets, MaxDepth, fn)) })
 	assertAllocs(t, 2, func() { noError(t, IterateDocument(heapSets, MaxDepth, fn)) })
+	for _, tc := range []struct {
+		doc  string
+		want error
+	}{
+		{`{"a":` + repeatedName + "," + manyMembers(documentedInlineNames+1, -1)[1:] + "}", ErrDuplicateName},
+		{strings.TrimSuffix(string(inlineSets), "}") + `,"c"}`, ErrMalformed},
+	} {
+		refused := []byte(tc.doc)
+		assertAllocs(t, 0, func() {
+			if err := IterateDocument(refused, MaxDepth, fn); !is(err, tc.want) {
+				t.Fatalf("IterateDocument(%.24q) = %v, want %v", refused, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestIterateDocumentAllocatesForTheOpenObjectsOnly(t *testing.T) {
@@ -1038,10 +1066,10 @@ func tokenFault(data []byte, maxDepth int) error {
 }
 
 func TestWalkTokensHandsOutEveryTokenInOrder(t *testing.T) {
-	doc := " {\"k\":\"v\" , \"b\\u0063\":[1,{\"n\":null}],\"\":{},\"caf\u00e9\":-2.5e3,\"t\":[true,false]}\n"
+	doc := " {\"k\":\"v\" , \"b\\u0063\":[1,{\"n\":null}],\"\":{},\"caf\u00e9\":-2.5e3,\"t\":[true,\"t\"]}\n"
 	for _, tc := range []struct{ doc, want string }{
 		{doc, `"":{ "k":"v" "bc":[ "":1 "":{ "n":null "":} "":] "":{ "":} ` +
-			`"café":-2.5e3 "t":[ "":true "":false "":] "":}`},
+			`"café":-2.5e3 "t":[ "":true "":"t" "":] "":}`},
 		{` "a\nb" `, `"":"a\nb"`},
 		{"[]", `"":[ "":]`},
 		{"-0", `"":-0`},
@@ -1166,6 +1194,12 @@ func TestWalkTokensAllocs(t *testing.T) {
 	assertAllocs(t, 0, func() { noError(t, WalkTokens(inlineSets, MaxDepth, fn)) })
 	assertAllocs(t, 1, func() { noError(t, WalkTokens(heapSets, MaxDepth, fn)) })
 	assertAllocs(t, escapedChunks, func() { noError(t, WalkTokens(escaped, MaxDepth, fn)) })
+	refused := []byte(strings.TrimSuffix(manyMembers(documentedInlineNames, -1), "}") + `,"\x":1}`)
+	assertAllocs(t, 0, func() {
+		if err := WalkTokens(refused, MaxDepth, fn); !is(err, ErrMalformed) {
+			t.Fatalf("WalkTokens(%s) = %v, want ErrMalformed", refused, err)
+		}
+	})
 }
 
 // fewSiblings is the smaller sibling count of the tests of walks that spill their
@@ -1258,7 +1292,7 @@ func ExampleWalkTokens() {
 func arrayMalformed() []string {
 	return []string{
 		"", blank, objectA1, `[`, `[ `, `[1,2`, arrayGap, `["`, arrayTrail, `[,1]`, `[,]`,
-		`[1] x`, `[1][2]`, `[1]]`, `["\q"]`, `[tru]`, `[01]`, `[[1]`, `[1,`, `[1;2]`, `[] x`, litNull,
+		`[1] x`, `[1][2]`, `[1]]`, `["\q"]`, `[tru]`, `[01]`, `[[1]`, `[1,`, `[1;2]`, `[1!2]`, `[] x`, litNull,
 	}
 }
 
@@ -1451,7 +1485,7 @@ func TestIterateStringArrayKeepsEveryElementIntact(t *testing.T) {
 
 func TestIterateStringArrayAllocs(t *testing.T) {
 	data := []byte(`["alpha","bravo","charlie","delta","echo"]`)
-	escaped := []byte(`["al\npha","br\u00e1vo","charlie"]`)
+	escaped := []byte(`["al\npha","br\u00e1vo","char\tlie"]`)
 	fn := func([]byte) error { return nil }
 	assertAllocs(t, 0, func() { noError(t, IterateStringArray(data, fn)) })
 	assertAllocs(t, 1, func() { noError(t, IterateStringArray(escaped, fn)) })
@@ -1588,7 +1622,9 @@ func TestFindMemberStopsAtTheMatch(t *testing.T) {
 			t.Errorf("FindMember(%q, b) = %q, %v, want \"\", false", doc, got, ok)
 		}
 	}
-	for _, doc := range []string{`{x":1}`, `{"\x":1}`, "{\"\x01\":1}", "{\"\t:1,\"\":2}"} {
+	for _, doc := range []string{
+		`{x":1}`, `{!":1}`, `{"\x":1}`, "{\"\x01\":1}", "{\"\t:1,\"\":2}", `{x},"":1}`, `{:1,"":2}`,
+	} {
 		if got, ok := FindMember(doc, ""); !sameScalar(got, ok, "", false) {
 			t.Errorf("FindMember(%q, \"\") = %q, %v, want \"\", false for a malformed name", doc, got, ok)
 		}

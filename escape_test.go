@@ -107,6 +107,11 @@ func TestBuilderAppendEscapedAllocs(t *testing.T) {
 		b.AppendRawString(`"}`)
 		b.AppendEscapedString("more\ttext")
 	})
+	plain := []byte(strings.Repeat("a", longRun))
+	assertAllocs(t, 1, func() {
+		var empty Builder
+		empty.AppendEscaped(plain)
+	})
 }
 
 // escapedBody reports whether escaped is a JSON string body that decodes to

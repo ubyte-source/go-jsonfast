@@ -36,6 +36,20 @@ func TestNameSetFindsEveryNameThroughItsProbes(t *testing.T) {
 	}
 }
 
+func TestNameSetAddsToItsMapAloneOnceItSpills(t *testing.T) {
+	names := make([]string, inlineNames+2)
+	for i := range names {
+		names[i] = "name" + strconv.Itoa(i)
+	}
+	var s nameSet
+	addAll(&s, names[:inlineNames+1])
+	s.inline = [inlineNames]string{}
+	if !s.add(names[inlineNames+1]) || len(s.spill) != len(names) {
+		t.Errorf("a set that spilled holds %d names after %d adds, want each add to touch only the map",
+			len(s.spill), len(names))
+	}
+}
+
 // candidateNames bounds the search of collidingNames: far more names than it
 // needs for a hash that spreads them over the slots.
 const candidateNames = 1 << 16
