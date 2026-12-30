@@ -113,7 +113,7 @@ func TestBatchWriterAppendAllocs(t *testing.T) {
 				len(w.Bytes()), 2*batchRecords, size)
 		}
 	})
-	record := []byte(strings.Repeat("r", defaultBatch/2))
+	record := []byte(strings.Repeat("r", defaultBatch/2-1))
 	assertAllocs(t, 2, func() { NewBatchWriter(1).Append(record) })
 	assertAllocs(t, 1, func() {
 		var grown BatchWriter

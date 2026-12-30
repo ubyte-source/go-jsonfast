@@ -400,6 +400,24 @@ func TestCursorIterateMembersAllocs(t *testing.T) {
 	})
 }
 
+func TestCursorRefusesWithoutReadingBeforeItsValue(t *testing.T) {
+	fn := func(string, Cursor[string]) error { return nil }
+	for doc, holds := range map[string]func(Cursor[string]) bool{
+		`{"a":x}`: func(c Cursor[string]) bool { _, ok := c.FindMember("b"); return ok },
+		`[x]`:     func(c Cursor[string]) bool { _, ok := c.FindElement(1); return ok },
+		`{x}`:     func(c Cursor[string]) bool { return c.IterateMembers(fn) == nil },
+	} {
+		refuse := func(c Cursor[string]) func() {
+			return func() {
+				if holds(c) {
+					t.Fatalf("a Cursor at %s holds, want it refused", doc)
+				}
+			}
+		}
+		assertCost(t, refuse(CursorOf(doc)), refuse(CursorOf(strings.Repeat(" ", decidedSpaces)+doc)), 1)
+	}
+}
+
 func TestCursorCostIsLinear(t *testing.T) {
 	elements := func(n int) string { return "[" + strings.Repeat(`{"a":"x"},`, n) + "1]" }
 	run := func(doc string, read func(c Cursor[string]) bool) func() {

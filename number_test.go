@@ -158,6 +158,10 @@ func TestBuilderAppendFloat64Allocs(t *testing.T) {
 		b.appendFloat64(math.Pi)
 		b.appendFloat64(math.NaN())
 	})
+	assertAllocs(t, 1, func() {
+		var grown Builder
+		grown.appendFloat64(unixSeconds)
+	})
 }
 
 // benchmarkInts runs write on a Builder for integers of each width.

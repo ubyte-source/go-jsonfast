@@ -148,6 +148,16 @@ func TestSkipValueAtRefusesAPartialScalar(t *testing.T) {
 	}
 }
 
+func TestSkipValueAtReadsEightBytesAStep(t *testing.T) {
+	const half = 32 << 10
+	plain := quoted(strings.Repeat("s", half))
+	decode := func() { _, _ = DecodeStringView(plain) }
+	for _, doc := range []string{quoted(strings.Repeat("s", 2*half)), "[" + strings.Repeat("1,", half) + "1]"} {
+		data := []byte(doc)
+		assertCost(t, decode, func() { _, _ = skipValueAt(data, 0) }, 1)
+	}
+}
+
 // skipsToTheEnd reports whether skipValueAt from data[i] reaches the end.
 func skipsToTheEnd(data string, i int) bool {
 	end, ok := skipValueAt([]byte(data), i)
@@ -359,7 +369,7 @@ func FuzzSkipBraced(f *testing.F) {
 
 func TestBracedRunStopsAtTheFirstQuoteOpenerOrCloser(t *testing.T) {
 	keep := func(c byte) bool { return c != '"' && c != '{' && c != '}' }
-	for _, data := range runInputs(`"{}[\`) {
+	for _, data := range runInputs(`"{}[\ ~`) {
 		for start := 0; start <= len(data); start++ {
 			if got, want := bracedRun(data, start, '{'), firstMatch(data, start, keep); got != want {
 				t.Fatalf("bracedRun(%q, %d) = %d, want %d", data, start, got, want)
