@@ -294,7 +294,8 @@ func hex4(digits []byte) (rune, bool) {
 // DecodeStringView rule, so an s holding invalid UTF-8 never matches.
 func EqualString[T Text](raw T, s string) bool {
 	d := bytesOf(raw)
-	if len(d) == 0 || d[0] != '"' {
+	// A plain first byte decodes to itself, so it settles most strings that differ.
+	if len(d) < 2 || d[0] != '"' || plainByte(d[1]) && (s == "" || s[0] != d[1]) {
 		return false
 	}
 	stop, equal := matchedPrefix(d, 1, bytesOf(s))
