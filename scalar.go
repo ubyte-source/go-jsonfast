@@ -2,6 +2,7 @@ package jsonfast
 
 import (
 	"bytes"
+	"cmp"
 	"math"
 	"math/bits"
 	"strconv"
@@ -153,7 +154,9 @@ func (n *decimalForm) below(limit string) bool {
 	case x > digits:
 		return false
 	}
-	return lessDigits(n.first, n.second, limit)
+	l := bytesOf(limit)
+	k := min(len(n.first), len(l))
+	return cmp.Or(bytes.Compare(n.first, l[:k]), bytes.Compare(n.second, l[k:])) < 0
 }
 
 // strconv keeps pointDigits significant digits, and reads the point of a number
@@ -180,18 +183,16 @@ const canonicalLen = len("-0.") + pointDigits + len("1e-400")
 // size, as it does at any lower one.
 const zeroExponent = -400
 
-// parse parses n as strconv reads [-]0.digits e x exactly: the first pointDigits
-// significant digits, then a 1 when a later one is not 0, which no rounding
-// tells from the rest of the digits.
+// parse parses n, below a limit but not exact, in the form [-]0.digits e x that strconv
+// reads exactly: up to pointDigits digits, all first's, as second is empty unless first
+// is longer, then a 1 when a later one is not 0, which no rounding tells from the rest.
 func (n *decimalForm) parse(bitSize int) (float64, bool) {
 	var buf [canonicalLen]byte
 	head := min(len(n.first), pointDigits)
-	tail := min(len(n.second), pointDigits-head)
 	text := append(buf[:0], n.sign...)
 	text = append(text, "0."...)
 	text = append(text, n.first[:head]...)
-	text = append(text, n.second[:tail]...)
-	if nonZero(n.first[head:]) || nonZero(n.second[tail:]) {
+	if nonZero(n.first[head:]) || nonZero(n.second) {
 		text = append(text, '1')
 	}
 	text = append(text, 'e')
@@ -223,29 +224,6 @@ func exponentOf(d []byte, bound int64) int64 {
 		e = min(e*decimalBase+int64(c-'0'), bound)
 	}
 	return sign * e
-}
-
-// lessDigits reports whether the digits of first and then second, read as
-// the leading digits of a number of len(limit) digits, spell less than limit.
-func lessDigits(first, second []byte, limit string) bool {
-	for k := range len(limit) {
-		var c byte
-		switch {
-		case k < len(first):
-			c = first[k]
-		case k-len(first) < len(second):
-			c = second[k-len(first)]
-		default:
-			return true
-		}
-		switch {
-		case c < limit[k]:
-			return true
-		case c > limit[k]:
-			return false
-		}
-	}
-	return false
 }
 
 // IsNumber reports whether raw is exactly one JSON number, so a DecodeFloat64

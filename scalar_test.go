@@ -79,9 +79,9 @@ func integerCases() []string {
 	return []string{
 		"0", "-0", "7", "42", "-42", "9223372036854775807", "-9223372036854775807", "-9223372036854775808",
 		"9223372036854775808", "-9223372036854775809", "18446744073709551615", "18446744073709551616",
-		"-18446744073709551615", "99999999999999999999", "-99999999999999999999", digits('9', manyDigits),
-		tenTo(manyDigits), negative(digits('9', manyDigits)), "", "-", "+1", "01", "-01", "00", "1.5",
-		"1e5", "1 ", " 1", "0x1", "１",
+		"-18446744073709551615", "36893488147419103232", "99999999999999999999", "-99999999999999999999",
+		digits('9', manyDigits), tenTo(manyDigits), negative(digits('9', manyDigits)),
+		"", "-", "+1", "01", "-01", "00", "1.5", "1e5", "1 ", " 1", "0x1", "１",
 	}
 }
 
@@ -158,15 +158,18 @@ func floatCases(limit string) []string {
 	under := limit[:len(limit)-1] + string(limit[len(limit)-1]-1)
 	// bumped passes limit by one in its second digit, a lower tail after it.
 	bumped := limit[:1] + string(limit[1]+1) + digits('0', len(limit)-2)
+	lower := limit[:1] + string(limit[1]-1)
 	top := len(limit) - 1
 	scaled := func(mantissa, tail string, exp int) string {
 		return fmt.Sprintf("%s.%s%se%d", mantissa[:1], mantissa[1:], tail, exp)
 	}
 	return []string{
 		limit, under, negative(limit), negative(under), limit + ".0", under + ".999999999999999999999",
-		bumped, fmt.Sprintf("9e%d", top-1),
+		bumped, fmt.Sprintf("9e%d", top-1), fmt.Sprintf("9e%d", top),
 		digits('9', len(limit)), negative(digits('9', len(limit))) + ".5",
-		scaled(limit, "", top), scaled(under, "9999", top), scaled(limit, digits('0', manyDigits), top),
+		scaled(limit, "", top), scaled(limit[:2], "", top), scaled(under, "9999", top),
+		scaled(limit, digits('0', manyDigits), top), limit + "00e-2", under + "99e-2",
+		fmt.Sprintf("%s.%se%d", lower, digits('9', top), top-1),
 		under + digits('9', manyDigits), fmt.Sprintf("0.%se%d", limit, top+1),
 		fmt.Sprintf("0.0%se%d", limit[:strings.IndexByte(limit, '0')], top+len("0.")),
 		fmt.Sprintf("0.00%se+0%d", under, top+len("0.0")), fmt.Sprintf("1e%d", top), fmt.Sprintf("1e%d", top+1),
@@ -564,7 +567,7 @@ func TestIsNumberFollowsTheNumberGrammar(t *testing.T) {
 		{"1E-5", true}, {"1e+05", true}, {"-1.25e10", true}, {"9", true},
 		{"", false}, {"--0", false}, {"01", false}, {"+1", false}, {".5", false},
 		{"1.", false}, {"1e", false}, {"1e+", false}, {"1.e5", false}, {"-a", false},
-		{" 1", false}, {"1 ", false}, {`"1"`, false}, {"NaN", false}, {"1x", false},
+		{" 1", false}, {"1 ", false}, {`"1"`, false}, {"NaN", false}, {"1x", false}, {"1e*5", false},
 	} {
 		if got := IsNumber(tc.in); got != tc.want {
 			t.Errorf("IsNumber(%q) = %v, want %v", tc.in, got, tc.want)

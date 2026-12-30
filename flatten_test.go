@@ -93,7 +93,7 @@ func TestFlattenObjectLeavesTheBuilderAsItWasOnFailure(t *testing.T) {
 		`{"a":[{]}`, `{"a":[1 2]}`, `{"a":{[}]}`, `{"x":1,"a":[{"b":[}]}]}`, "", blank, "xyz", "]",
 		`"unterminated`, `[1,]`, "01", "tru", "{}\x00", "[1] x",
 		"{\"k\":\"v\xff\"}", "{\"k\xfe\":1}", `{"k":"\ud800"}`, `{"a":["\udc00"]}`,
-		`{"a",1}`, `{"a"=1}`, `{"a"x"b"}`, `{"a"`, `{"a" `, "\"\xff\"", `["\ud800"]`,
+		`{"a",1}`, `{"a"=1}`, `{"a"x"b"}`, `{"a"`, `{"a" `, `{":1}`, "\"\xff\"", `["\ud800"]`,
 		"{", `{"a":{`, `{"x":1,"x":2,`, `{"x":1,"x":2} junk`, `{"a":[{"x":1,"x":2}],"b":[1,]}`,
 		`{"x":1,"x":2,"d":` + deepObject("0", flattenDepth) + "}", "{\"a\":\"}\t",
 		deepObject(`"deep"`, flattenDepth+1),
@@ -106,6 +106,7 @@ func TestFlattenObjectLeavesTheBuilderAsItWasOnFailure(t *testing.T) {
 		`{"a":[{"o":{"z":1,"z":2}}]}`, `{"a":[1,{"p":[],"p":{}}]}`, `{"x":1,"x":2,"d":[1]}`,
 		`{"a":[{"p":{"q":1},"p":1}]}`, `{"a":{"x":1},"a":{"y":2}}`, `{"a":1,"a":{"x":2}}`, `{"a":{},"a":{}}`,
 		`{"a":{"x":1},"\u0061":[]}`, `{"o":{"b":{},"c":1,"b":[]}}`, `{"o":{"k":{"q":1},"k":{"r":2}},"z":0}`,
+		`{"o":{"a":1,"a":{}}}`,
 	}
 	for want, inputs := range map[error][]string{ErrMalformed: malformed, ErrDuplicateName: repeated} {
 		for _, in := range inputs {

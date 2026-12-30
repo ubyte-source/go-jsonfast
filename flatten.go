@@ -77,7 +77,7 @@ func (f *flattener) run(w *walker) error {
 func (f *flattener) take(w *walker, at int, open openObjects) (next openObjects, ok bool) {
 	c := f.data[at]
 	switch {
-	case c == '"' && w.state == walkColon:
+	case w.state == walkColon:
 		return open, f.member(w, open.sets)
 	case c == '{' || c == '}':
 		return f.object(w, open), true
@@ -220,9 +220,7 @@ func (f *flattener) text(w *walker) bool {
 // inside one it is written and joins the last of sets, its object's, which w opened.
 func (f *flattener) member(w *walker, sets []nameSet) bool {
 	at := w.i - 1
-	if f.leaf == 0 {
-		f.nameMark = f.arena.mark()
-	}
+	f.nameMark = f.arena.mark()
 	name, end, ok := f.arena.strictToken(f.data, at)
 	if !ok {
 		return false
