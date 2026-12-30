@@ -275,21 +275,20 @@ func assertCost(t *testing.T, small, large func(), scale int) {
 // bound decides the result, which a walk answers without reading them.
 const decidedSpaces = 1 << 20
 
-// costOf returns the time of the fastest of costTrials runs of f and the bytes
-// that run allocated.
-func costOf(f func()) (fastest time.Duration, allocated uint64) {
+// costOf returns the least time that one of costTrials runs of f took, and the fewest
+// bytes that one allocated: other work of the process only adds to both.
+func costOf(f func()) (fastest time.Duration, fewest uint64) {
 	var before, after runtime.MemStats
-	for trial := range costTrials {
+	fastest, fewest = math.MaxInt64, math.MaxUint64
+	for range costTrials {
 		runtime.ReadMemStats(&before)
 		start := time.Now()
 		f()
 		elapsed := time.Since(start)
 		runtime.ReadMemStats(&after)
-		if trial == 0 || elapsed < fastest {
-			fastest, allocated = elapsed, after.TotalAlloc-before.TotalAlloc
-		}
+		fastest, fewest = min(fastest, elapsed), min(fewest, after.TotalAlloc-before.TotalAlloc)
 	}
-	return fastest, allocated
+	return fastest, fewest
 }
 
 // Shape of levelsDocument: the depth of the smaller document, and the bytes of the
