@@ -13,9 +13,9 @@ func (b *Builder) AddTimeRFC3339Field(name string, t time.Time) {
 	b.appendTimeRFC3339(t)
 }
 
-// AddTimeRFC3339OffsetField is AddTimeRFC3339Field keeping the zone offset of
-// t, truncated to whole minutes, as Z or ±hh:mm. When that offset spans a day
-// or moves the wall clock out of the range, the instant is written in UTC.
+// AddTimeRFC3339OffsetField is AddTimeRFC3339Field keeping the zone offset of t,
+// truncated to whole minutes, as Z or ±hh:mm. When that offset spans a day or gives
+// a wall clock out of the range, it writes t in UTC.
 func (b *Builder) AddTimeRFC3339OffsetField(name string, t time.Time) {
 	b.fieldKey(name)
 	b.appendTimeRFC3339Offset(t)
@@ -30,15 +30,15 @@ func (b *Builder) AddTimeRFC3339Element(t time.Time) {
 }
 
 // AddTimeRFC3339OffsetElement is AddTimeRFC3339Element keeping the zone offset of t,
-// truncated to whole minutes, as Z or ±hh:mm. When that offset spans a day or moves
-// the wall clock out of the range, the instant is written in UTC.
+// truncated to whole minutes, as Z or ±hh:mm. When that offset spans a day or gives a
+// wall clock out of the range, it writes t in UTC.
 func (b *Builder) AddTimeRFC3339OffsetElement(t time.Time) {
 	b.sep()
 	b.appendTimeRFC3339Offset(t)
 }
 
-// The first and the last second the time writers reach, 0000-01-01T00:00:00Z
-// and 9999-12-31T23:59:59Z: every year four digits hold.
+// The first and the last second a written wall clock reaches, read in UTC:
+// 0000-01-01T00:00:00Z and 9999-12-31T23:59:59Z, every year four digits hold.
 const (
 	firstUnixSecond = -62167219200
 	lastUnixSecond  = 253402300799
@@ -59,7 +59,6 @@ func (b *Builder) appendTimeRFC3339(t time.Time) {
 
 // appendTimeRFC3339Offset writes the value of the offset time writers.
 func (b *Builder) appendTimeRFC3339Offset(t time.Time) {
-	t = clampTime(t)
 	_, offset := t.Zone()
 	if minutes := offset / secondsPerMinute; minutes > -minutesPerDay && minutes < minutesPerDay {
 		if wall := t.UTC().Add(time.Duration(minutes) * time.Minute); inTimeRange(wall) {
@@ -67,17 +66,17 @@ func (b *Builder) appendTimeRFC3339Offset(t time.Time) {
 			return
 		}
 	}
-	b.appendClock(t.UTC(), 0)
+	b.appendTimeRFC3339(t)
 }
 
 // clampTime moves an instant before year 0 or after year 9999 to the nearest
-// end of that range, in the location of t.
+// end of that range.
 func clampTime(t time.Time) time.Time {
 	switch sec := t.Unix(); {
 	case sec < firstUnixSecond:
-		return time.Unix(firstUnixSecond, 0).In(t.Location())
+		return time.Unix(firstUnixSecond, 0)
 	case sec > lastUnixSecond:
-		return time.Unix(lastUnixSecond, int64(time.Second-1)).In(t.Location())
+		return time.Unix(lastUnixSecond, int64(time.Second-1))
 	}
 	return t
 }

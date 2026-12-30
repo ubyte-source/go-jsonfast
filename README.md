@@ -186,9 +186,9 @@ name, which the value writers write once.
 name escaped once, and only it builds one; every name the Builder takes as a Go string is escaped,
 so any Go string is safe.
 
-Times are written from year 0 to the end of year 9999, the range of `time.Time.MarshalJSON`; an
-instant outside that range is written as its nearest end. When a zone offset spans a day, or would
-move the wall clock out of that range, the offset writer writes the instant in UTC.
+Times are written from year 0 to the end of year 9999, the range of `time.Time.MarshalJSON`; in UTC,
+an instant outside that range is written as its nearest end. When a zone offset spans a day, or the
+wall clock it gives is outside that range, the offset writer writes the instant in UTC.
 
 ### Raw appenders
 
