@@ -324,151 +324,151 @@ the kinds `WalkTokens` adds to `Flat` and `Nested` hold one kind of token each, 
 
 | Benchmark | Time [ns/op] | Throughput [MB/s] | Allocated [B/op] | Allocations [allocs/op] |
 |-----------|-------------:|------------------:|-----------------:|------------------------:|
-| `BuilderAddStringField` | 76.3 | 642 | 0 | 0 |
-| `BuilderSyslogObject` | 230 | 1019 | 0 | 0 |
-| `BuilderArray` | 1195 | 466 | 0 | 0 |
-| `BuilderFields` | 312 | 590 | 0 | 0 |
-| `BuilderElements` | 149 | 765 | 0 | 0 |
-| `BuilderAppendRaw` | 6.68 | 1947 | 0 | 0 |
-| `DecodeStringView/Clean` | 19.1 | 3147 | 0 | 0 |
-| `DecodeStringView/Escaped` | 100 | 659 | 80 | 1 |
-| `DecodeStringView/Unicode` | 369 | 553 | 208 | 1 |
-| `DecodeStringView/UnicodeEscapes` | 993 | 381 | 384 | 1 |
-| `DecodeStringView/EscapeRun` | 368 | 223 | 96 | 1 |
-| `DecodeString/Clean` | 18.9 | 3179 | 0 | 0 |
-| `DecodeString/Escaped` | 102 | 648 | 80 | 1 |
-| `DecodeString/Unicode` | 379 | 538 | 208 | 1 |
-| `DecodeString/UnicodeEscapes` | 1012 | 373 | 384 | 1 |
-| `DecodeString/EscapeRun` | 364 | 225 | 96 | 1 |
-| `Hex4` | 2.88 | 1387 | 0 | 0 |
-| `Hex4HexDecode` | 8.42 | 475 | 0 | 0 |
-| `EqualString/Clean` | 24.1 | 2494 | 0 | 0 |
-| `EqualString/Escaped` | 69.2 | 954 | 0 | 0 |
-| `EqualString/Unicode` | 304 | 671 | 0 | 0 |
-| `EqualString/UnicodeEscapes` | 957 | 395 | 0 | 0 |
-| `EqualString/EscapeRun` | 311 | 263 | 0 | 0 |
-| `DecodeBool` | 1.54 |  | 0 | 0 |
-| `DecodeInt64` | 28.5 |  | 0 | 0 |
-| `DecodeInt64Strconv` | 28.9 |  | 0 | 0 |
-| `DecodeUint64` | 33.3 |  | 0 | 0 |
-| `DecodeUint64Strconv` | 31.2 |  | 0 | 0 |
-| `DecodeFloat64` | 68.7 |  | 0 | 0 |
-| `DecodeFloat32` | 60.6 |  | 0 | 0 |
-| `IsNumber` | 15.0 |  | 0 | 0 |
-| `BuilderAppendEscaped/Short` | 9.96 | 402 | 0 | 0 |
-| `BuilderAppendEscaped/Field` | 10.5 | 1626 | 0 | 0 |
-| `BuilderAppendEscaped/ASCII` | 22.1 | 3753 | 0 | 0 |
-| `BuilderAppendEscaped/Escapes` | 53.9 | 1337 | 0 | 0 |
-| `BuilderAppendEscaped/Unicode` | 62.5 | 1313 | 0 | 0 |
-| `BuilderAppendEscaped/Long` | 920 | 3480 | 0 | 0 |
-| `BuilderAppendEscapedString/Short` | 10.7 | 375 | 0 | 0 |
-| `BuilderAppendEscapedString/Field` | 11.0 | 1548 | 0 | 0 |
-| `BuilderAppendEscapedString/ASCII` | 22.9 | 3625 | 0 | 0 |
-| `BuilderAppendEscapedString/Escapes` | 54.8 | 1315 | 0 | 0 |
-| `BuilderAppendEscapedString/Unicode` | 62.5 | 1311 | 0 | 0 |
-| `BuilderAppendEscapedString/Long` | 914 | 3499 | 0 | 0 |
-| `EscapeString/Plain` | 15.6 | 4235 | 0 | 0 |
-| `EscapeString/Escapes` | 71.6 | 671 | 64 | 1 |
-| `EscapeString/EscapeRun` | 166 | 242 | 80 | 1 |
-| `EscapeString/Unicode` | 282 | 709 | 0 | 0 |
-| `FieldKeySyslogObject` | 132 | 1775 | 0 | 0 |
-| `FieldKeyFields` | 464 | 556 | 0 | 0 |
-| `FlattenObject/Record` | 635 | 183 | 0 | 0 |
-| `FlattenObject/Deep64` | 43682 | 40 | 87416 | 11 |
-| `KindOf` | 5.57 |  | 0 | 0 |
-| `BatchWriterAppend` | 105 | 12511 | 0 | 0 |
-| `BatchWriterAppendString` | 118 | 11108 | 0 | 0 |
-| `BuilderAppendInt64/7` | 4.24 | 236 | 0 | 0 |
-| `BuilderAppendInt64/512` | 4.75 | 632 | 0 | 0 |
-| `BuilderAppendInt64/1705321845` | 13.3 | 753 | 0 | 0 |
-| `BuilderAppendInt64/-9223372036854775808` | 19.2 | 1040 | 0 | 0 |
-| `BuilderAppendInt64Strconv/7` | 6.84 | 146 | 0 | 0 |
-| `BuilderAppendInt64Strconv/512` | 11.7 | 256 | 0 | 0 |
-| `BuilderAppendInt64Strconv/1705321845` | 14.4 | 695 | 0 | 0 |
-| `BuilderAppendInt64Strconv/-9223372036854775808` | 17.5 | 1141 | 0 | 0 |
-| `BuilderAppendFloat64/Integral` | 14.7 | 683 | 0 | 0 |
-| `BuilderAppendFloat64/Fraction` | 42.0 | 404 | 0 | 0 |
-| `BuilderAppendFloat64/Exponent` | 36.5 | 575 | 0 | 0 |
-| `Acquire` | 63.2 |  | 0 | 0 |
-| `AcquireParallel` | 14.0 |  | 0 | 0 |
-| `Build` | 51.4 |  | 16 | 1 |
-| `AcquireBatchWriterParallel` | 29.7 |  | 0 | 0 |
-| `TrimWS` | 10.0 | 1498 | 0 | 0 |
-| `TrimWSBytesTrim` | 18.8 | 799 | 0 | 0 |
-| `SkipValueAt` | 85.5 | 702 | 0 | 0 |
-| `SkipStringAt` | 20.2 | 3114 | 0 | 0 |
-| `SkipBraced` | 114 | 638 | 0 | 0 |
-| `IterateFields` | 162 | 616 | 0 | 0 |
-| `IterateMembers/Plain` | 207 | 482 | 0 | 0 |
-| `IterateMembers/Escaped` | 252 | 214 | 64 | 1 |
-| `IterateMembers/Names32` | 1113 | 242 | 0 | 0 |
-| `IterateObject/Plain` | 302 | 331 | 0 | 0 |
-| `IterateObject/Nested` | 686 | 453 | 0 | 0 |
-| `IterateObject/Names32` | 1471 | 183 | 0 | 0 |
-| `IterateDocument/Flat` | 343 | 292 | 0 | 0 |
-| `IterateDocument/Nested` | 498 | 187 | 0 | 0 |
-| `WalkTokens/Flat` | 410 | 244 | 0 | 0 |
-| `WalkTokens/Nested` | 569 | 163 | 0 | 0 |
-| `WalkTokens/Arrays` | 5543 | 46 | 0 | 0 |
-| `WalkTokens/Members` | 13826 | 75 | 10104 | 6 |
-| `WalkTokens/Digits1` | 3653 | 70 | 0 | 0 |
-| `WalkTokens/Digits8` | 3872 | 298 | 0 | 0 |
-| `WalkTokens/Digits64` | 6978 | 1193 | 0 | 0 |
-| `WalkTokens/Strings` | 3132 | 777 | 0 | 0 |
-| `WalkTokens/Escapes` | 6714 | 381 | 0 | 0 |
-| `WalkTokens/Literals` | 9558 | 214 | 0 | 0 |
-| `WalkTokens/Spaces` | 33186 | 170 | 0 | 0 |
-| `WalkTokens/AtLimit` | 446206 | 45 | 4088 | 9 |
-| `WalkTokens/ToolResult` | 268074 | 245 | 2688 | 1 |
-| `SkipName` | 32.8 | 671 | 0 | 0 |
-| `SkipNameSharedForm` | 70.3 | 313 | 24 | 1 |
-| `IterateArray` | 105 | 372 | 0 | 0 |
-| `IterateStringArray` | 1259 | 1025 | 0 | 0 |
-| `FindMember` | 132 | 629 | 0 | 0 |
-| `FindElement` | 99.4 | 413 | 0 | 0 |
-| `CursorToolText/hits1/chain` | 937 | 234 | 160 | 1 |
-| `CursorToolText/hits1/cursor` | 460 | 476 | 160 | 1 |
-| `CursorToolText/hits100/chain` | 43090 | 315 | 13568 | 1 |
-| `CursorToolText/hits100/cursor` | 20526 | 661 | 13568 | 1 |
-| `CursorOf` | 3.91 | 2305 | 0 | 0 |
-| `CursorKind` | 1.59 |  | 0 | 0 |
-| `CursorFindMember` | 122 | 817 | 0 | 0 |
-| `CursorFindElement` | 81.6 | 502 | 0 | 0 |
-| `CursorRaw` | 41.0 | 512 | 0 | 0 |
-| `CursorIterateArray` | 108 | 381 | 0 | 0 |
-| `CursorIterateMembers/Clean` | 212 | 471 | 0 | 0 |
-| `CursorIterateMembers/Escaped` | 248 | 218 | 64 | 1 |
-| `PlainRun` | 44.8 | 5733 | 0 | 0 |
-| `PlainRunSharedForm` | 75.0 | 3425 | 0 | 0 |
-| `BodyRun` | 51.0 | 5663 | 0 | 0 |
-| `BodyRunSharedForm` | 85.0 | 3400 | 0 | 0 |
-| `BuilderAddTimeRFC3339Field` | 51.8 | 849 | 0 | 0 |
-| `BuilderAddTimeRFC3339Element` | 88.3 | 759 | 0 | 0 |
-| `BuilderAddTimeRFC3339FieldTimeAppendFormat` | 62.8 | 701 | 0 | 0 |
-| `BuilderAddTimeRFC3339OffsetField` | 61.6 | 795 | 0 | 0 |
-| `ValidUTF8EncodingJSON` | 512 | 607 | 0 | 0 |
-| `ValidUTF8` | 563 | 552 | 0 | 0 |
-| `ValidUTF8Tokens/Arrays` | 1214 | 211 | 0 | 0 |
-| `ValidUTF8Tokens/Members` | 3597 | 290 | 0 | 0 |
-| `ValidUTF8Tokens/Digits1` | 1789 | 144 | 0 | 0 |
-| `ValidUTF8Tokens/Digits8` | 2394 | 482 | 0 | 0 |
-| `ValidUTF8Tokens/Digits64` | 5636 | 1477 | 0 | 0 |
-| `ValidUTF8Tokens/Strings` | 1951 | 1247 | 0 | 0 |
-| `ValidUTF8Tokens/Escapes` | 5864 | 437 | 0 | 0 |
-| `ValidUTF8Tokens/Literals` | 3402 | 602 | 0 | 0 |
-| `ValidUTF8Tokens/Spaces` | 14248 | 395 | 0 | 0 |
-| `ValidUTF8Tokens/AtLimit` | 105008 | 191 | 4088 | 9 |
-| `ValidUTF8Tokens/ToolResult` | 117338 | 559 | 0 | 0 |
-| `StringEnd` | 20.6 | 1114 | 0 | 0 |
-| `StringEndGenericForm` | 24.0 | 960 | 0 | 0 |
-| `StrictEnd` | 26.3 | 876 | 0 | 0 |
-| `StrictEndSharedForm` | 61.7 | 373 | 24 | 1 |
-| `StrictEndGenericForm` | 29.3 | 786 | 0 | 0 |
-| `WalkStrings` | 746 | 417 | 224 | 1 |
-| `DecodeValue/String` | 978 | 95 | 840 | 13 |
-| `DecodeValue/Bytes` | 1062 | 88 | 936 | 14 |
-| `BuilderAddValueElement` | 665 | 140 | 0 | 0 |
-| `BuilderAddValueField` | 679 | 152 | 0 | 0 |
+| `BuilderAddStringField` | 75.3 | 651 | 0 | 0 |
+| `BuilderSyslogObject` | 206 | 1134 | 0 | 0 |
+| `BuilderArray` | 1196 | 466 | 0 | 0 |
+| `BuilderFields` | 322 | 572 | 0 | 0 |
+| `BuilderElements` | 154 | 742 | 0 | 0 |
+| `BuilderAppendRaw` | 6.69 | 1943 | 0 | 0 |
+| `DecodeStringView/Clean` | 18.6 | 3234 | 0 | 0 |
+| `DecodeStringView/Escaped` | 98.6 | 669 | 80 | 1 |
+| `DecodeStringView/Unicode` | 361 | 564 | 208 | 1 |
+| `DecodeStringView/UnicodeEscapes` | 1028 | 368 | 384 | 1 |
+| `DecodeStringView/EscapeRun` | 367 | 223 | 96 | 1 |
+| `DecodeString/Clean` | 18.8 | 3187 | 0 | 0 |
+| `DecodeString/Escaped` | 99.2 | 665 | 80 | 1 |
+| `DecodeString/Unicode` | 358 | 569 | 208 | 1 |
+| `DecodeString/UnicodeEscapes` | 1016 | 372 | 384 | 1 |
+| `DecodeString/EscapeRun` | 379 | 216 | 96 | 1 |
+| `Hex4` | 2.83 | 1415 | 0 | 0 |
+| `Hex4HexDecode` | 8.39 | 477 | 0 | 0 |
+| `EqualString/Clean` | 22.8 | 2636 | 0 | 0 |
+| `EqualString/Escaped` | 67.0 | 984 | 0 | 0 |
+| `EqualString/Unicode` | 308 | 663 | 0 | 0 |
+| `EqualString/UnicodeEscapes` | 993 | 381 | 0 | 0 |
+| `EqualString/EscapeRun` | 305 | 269 | 0 | 0 |
+| `DecodeBool` | 1.75 |  | 0 | 0 |
+| `DecodeInt64` | 26.9 |  | 0 | 0 |
+| `DecodeInt64Strconv` | 28.4 |  | 0 | 0 |
+| `DecodeUint64` | 30.4 |  | 0 | 0 |
+| `DecodeUint64Strconv` | 31.5 |  | 0 | 0 |
+| `DecodeFloat64` | 66.8 |  | 0 | 0 |
+| `DecodeFloat32` | 58.3 |  | 0 | 0 |
+| `IsNumber` | 12.8 |  | 0 | 0 |
+| `BuilderAppendEscaped/Short` | 10.7 | 374 | 0 | 0 |
+| `BuilderAppendEscaped/Field` | 10.1 | 1681 | 0 | 0 |
+| `BuilderAppendEscaped/ASCII` | 22.0 | 3779 | 0 | 0 |
+| `BuilderAppendEscaped/Escapes` | 52.0 | 1385 | 0 | 0 |
+| `BuilderAppendEscaped/Unicode` | 59.5 | 1377 | 0 | 0 |
+| `BuilderAppendEscaped/Long` | 892 | 3588 | 0 | 0 |
+| `BuilderAppendEscapedString/Short` | 10.8 | 370 | 0 | 0 |
+| `BuilderAppendEscapedString/Field` | 11.0 | 1545 | 0 | 0 |
+| `BuilderAppendEscapedString/ASCII` | 23.0 | 3613 | 0 | 0 |
+| `BuilderAppendEscapedString/Escapes` | 52.3 | 1378 | 0 | 0 |
+| `BuilderAppendEscapedString/Unicode` | 60.2 | 1363 | 0 | 0 |
+| `BuilderAppendEscapedString/Long` | 944 | 3388 | 0 | 0 |
+| `EscapeString/Plain` | 15.3 | 4311 | 0 | 0 |
+| `EscapeString/Escapes` | 76.3 | 629 | 64 | 1 |
+| `EscapeString/EscapeRun` | 186 | 215 | 80 | 1 |
+| `EscapeString/Unicode` | 279 | 716 | 0 | 0 |
+| `FieldKeySyslogObject` | 125 | 1866 | 0 | 0 |
+| `FieldKeyFields` | 487 | 530 | 0 | 0 |
+| `FlattenObject/Record` | 636 | 182 | 0 | 0 |
+| `FlattenObject/Deep64` | 43147 | 40 | 87416 | 11 |
+| `KindOf` | 6.32 |  | 0 | 0 |
+| `BatchWriterAppend` | 116 | 11349 | 0 | 0 |
+| `BatchWriterAppendString` | 118 | 11117 | 0 | 0 |
+| `BuilderAppendInt64/7` | 4.10 | 244 | 0 | 0 |
+| `BuilderAppendInt64/512` | 4.44 | 676 | 0 | 0 |
+| `BuilderAppendInt64/1705321845` | 13.5 | 739 | 0 | 0 |
+| `BuilderAppendInt64/-9223372036854775808` | 19.3 | 1036 | 0 | 0 |
+| `BuilderAppendInt64Strconv/7` | 7.01 | 143 | 0 | 0 |
+| `BuilderAppendInt64Strconv/512` | 11.8 | 255 | 0 | 0 |
+| `BuilderAppendInt64Strconv/1705321845` | 14.2 | 705 | 0 | 0 |
+| `BuilderAppendInt64Strconv/-9223372036854775808` | 17.6 | 1136 | 0 | 0 |
+| `BuilderAppendFloat64/Integral` | 14.6 | 684 | 0 | 0 |
+| `BuilderAppendFloat64/Fraction` | 43.0 | 395 | 0 | 0 |
+| `BuilderAppendFloat64/Exponent` | 36.8 | 570 | 0 | 0 |
+| `Acquire` | 61.8 |  | 0 | 0 |
+| `AcquireParallel` | 13.9 |  | 0 | 0 |
+| `Build` | 49.8 |  | 16 | 1 |
+| `AcquireBatchWriterParallel` | 28.0 |  | 0 | 0 |
+| `TrimWS` | 10.3 | 1461 | 0 | 0 |
+| `TrimWSBytesTrim` | 18.3 | 821 | 0 | 0 |
+| `SkipValueAt` | 83.6 | 717 | 0 | 0 |
+| `SkipStringAt` | 22.1 | 2846 | 0 | 0 |
+| `SkipBraced` | 115 | 637 | 0 | 0 |
+| `IterateFields` | 164 | 610 | 0 | 0 |
+| `IterateMembers/Plain` | 209 | 479 | 0 | 0 |
+| `IterateMembers/Escaped` | 238 | 227 | 64 | 1 |
+| `IterateMembers/Names32` | 1041 | 258 | 0 | 0 |
+| `IterateObject/Plain` | 262 | 382 | 0 | 0 |
+| `IterateObject/Nested` | 598 | 520 | 0 | 0 |
+| `IterateObject/Names32` | 1304 | 206 | 0 | 0 |
+| `IterateDocument/Flat` | 339 | 295 | 0 | 0 |
+| `IterateDocument/Nested` | 491 | 189 | 0 | 0 |
+| `WalkTokens/Flat` | 414 | 242 | 0 | 0 |
+| `WalkTokens/Nested` | 563 | 165 | 0 | 0 |
+| `WalkTokens/Arrays` | 5546 | 46 | 0 | 0 |
+| `WalkTokens/Members` | 13609 | 77 | 10104 | 6 |
+| `WalkTokens/Digits1` | 3735 | 69 | 0 | 0 |
+| `WalkTokens/Digits8` | 3787 | 304 | 0 | 0 |
+| `WalkTokens/Digits64` | 5327 | 1562 | 0 | 0 |
+| `WalkTokens/Strings` | 3100 | 785 | 0 | 0 |
+| `WalkTokens/Escapes` | 6253 | 410 | 0 | 0 |
+| `WalkTokens/Literals` | 9589 | 214 | 0 | 0 |
+| `WalkTokens/Spaces` | 33506 | 168 | 0 | 0 |
+| `WalkTokens/AtLimit` | 440408 | 45 | 4088 | 9 |
+| `WalkTokens/ToolResult` | 266082 | 247 | 2688 | 1 |
+| `SkipName` | 33.4 | 658 | 0 | 0 |
+| `SkipNameSharedForm` | 70.8 | 311 | 24 | 1 |
+| `IterateArray` | 106 | 368 | 0 | 0 |
+| `IterateStringArray` | 1180 | 1094 | 0 | 0 |
+| `FindMember` | 128 | 650 | 0 | 0 |
+| `FindElement` | 102 | 404 | 0 | 0 |
+| `CursorToolText/hits1/chain` | 939 | 233 | 160 | 1 |
+| `CursorToolText/hits1/cursor` | 459 | 477 | 160 | 1 |
+| `CursorToolText/hits100/chain` | 42196 | 322 | 13568 | 1 |
+| `CursorToolText/hits100/cursor` | 20052 | 677 | 13568 | 1 |
+| `CursorOf` | 3.74 | 2407 | 0 | 0 |
+| `CursorKind` | 1.67 |  | 0 | 0 |
+| `CursorFindMember` | 113 | 886 | 0 | 0 |
+| `CursorFindElement` | 79.2 | 518 | 0 | 0 |
+| `CursorRaw` | 40.2 | 523 | 0 | 0 |
+| `CursorIterateArray` | 105 | 389 | 0 | 0 |
+| `CursorIterateMembers/Clean` | 204 | 490 | 0 | 0 |
+| `CursorIterateMembers/Escaped` | 250 | 216 | 64 | 1 |
+| `PlainRun` | 44.1 | 5831 | 0 | 0 |
+| `PlainRunSharedForm` | 82.8 | 3103 | 0 | 0 |
+| `BodyRun` | 50.8 | 5689 | 0 | 0 |
+| `BodyRunSharedForm` | 85.1 | 3395 | 0 | 0 |
+| `BuilderAddTimeRFC3339Field` | 50.8 | 865 | 0 | 0 |
+| `BuilderAddTimeRFC3339Element` | 86.6 | 773 | 0 | 0 |
+| `BuilderAddTimeRFC3339FieldTimeAppendFormat` | 59.3 | 742 | 0 | 0 |
+| `BuilderAddTimeRFC3339OffsetField` | 60.0 | 817 | 0 | 0 |
+| `ValidUTF8EncodingJSON` | 491 | 634 | 0 | 0 |
+| `ValidUTF8` | 526 | 592 | 0 | 0 |
+| `ValidUTF8Tokens/Arrays` | 1170 | 219 | 0 | 0 |
+| `ValidUTF8Tokens/Members` | 3338 | 312 | 0 | 0 |
+| `ValidUTF8Tokens/Digits1` | 1670 | 154 | 0 | 0 |
+| `ValidUTF8Tokens/Digits8` | 2016 | 572 | 0 | 0 |
+| `ValidUTF8Tokens/Digits64` | 4288 | 1941 | 0 | 0 |
+| `ValidUTF8Tokens/Strings` | 1888 | 1289 | 0 | 0 |
+| `ValidUTF8Tokens/Escapes` | 5246 | 488 | 0 | 0 |
+| `ValidUTF8Tokens/Literals` | 3592 | 570 | 0 | 0 |
+| `ValidUTF8Tokens/Spaces` | 13166 | 428 | 0 | 0 |
+| `ValidUTF8Tokens/AtLimit` | 101918 | 196 | 4088 | 9 |
+| `ValidUTF8Tokens/ToolResult` | 107450 | 611 | 0 | 0 |
+| `StringEnd` | 21.6 | 1067 | 0 | 0 |
+| `StringEndGenericForm` | 25.5 | 902 | 0 | 0 |
+| `StrictEnd` | 26.7 | 863 | 0 | 0 |
+| `StrictEndSharedForm` | 62.1 | 370 | 24 | 1 |
+| `StrictEndGenericForm` | 30.5 | 755 | 0 | 0 |
+| `WalkStrings` | 735 | 423 | 224 | 1 |
+| `DecodeValue/String` | 962 | 97 | 840 | 13 |
+| `DecodeValue/Bytes` | 1094 | 85 | 936 | 14 |
+| `BuilderAddValueElement` | 676 | 138 | 0 | 0 |
+| `BuilderAddValueField` | 707 | 146 | 0 | 0 |
 
 ## Testing and gates
 
