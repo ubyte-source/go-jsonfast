@@ -166,26 +166,31 @@ func byteReads() []byteRead {
 		}))
 }
 
+// lentView is a view that a walk handed out and the text it had then.
+type lentView struct {
+	text string
+	view []byte
+}
+
 // TestWalkTokensKeepsEveryNameIntact appends to every name and value that each walk and
 // lookup handed out: the append copies, so neither the input nor another view changes.
 func TestWalkTokensKeepsEveryNameIntact(t *testing.T) {
 	for _, tc := range byteReads() {
 		data := []byte(tc.doc)
-		var views [][]byte
-		var seen []string
+		var views []lentView
 		noError(t, tc.run(data, func(got ...[]byte) error {
 			for _, v := range got {
-				views, seen = append(views, v), append(seen, string(v))
+				views = append(views, lentView{text: string(v), view: v})
 			}
 			return nil
 		}))
 		for _, v := range views {
-			_ = append(v, 'X')
+			_ = append(v.view, 'X')
 		}
 		for i, v := range views {
-			if string(v) != seen[i] || string(data) != tc.doc {
+			if string(v.view) != v.text || string(data) != tc.doc {
 				t.Errorf("%s: an append to each view left view %d as %q and the input as %s, want %q and %s",
-					tc.name, i, v, data, seen[i], tc.doc)
+					tc.name, i, v.view, data, v.text, tc.doc)
 			}
 		}
 	}
@@ -1107,14 +1112,17 @@ func checkFindMember(t *testing.T, data []byte, name string) {
 	t.Helper()
 	got, ok := FindMember(data, name)
 	items, _ := shallowItems(data, '{')
-	k := slices.IndexFunc(items, func(item shallowItem) bool { return stdName(t, item.key) == name })
 	var want []byte
-	if k >= 0 {
-		want = items[k].value
+	found := false
+	for _, item := range items {
+		if found = stdName(t, item.key) == name; found {
+			want = item.value
+			break
+		}
 	}
-	if !sameView(got, ok, want, k >= 0) {
-		t.Fatalf("FindMember(%q, %q) = %q, %v; the shallow grammar has it at item %d of %q",
-			data, name, got, ok, k, items)
+	if !sameView(got, ok, want, found) {
+		t.Fatalf("FindMember(%q, %q) = %q, %v; the shallow grammar has %q, %v among %q",
+			data, name, got, ok, want, found, items)
 	}
 }
 
