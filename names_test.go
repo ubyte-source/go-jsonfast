@@ -1,7 +1,6 @@
 package jsonfast
 
 import (
-	"hash/fnv"
 	"strconv"
 	"testing"
 )
@@ -70,15 +69,13 @@ func collidingNames(n int) []string {
 // names it holds inline.
 const nameTableSlots = 64
 
+// TestSlotOfIsFNV1aModuloTheTable reads the test vectors that FNV's authors publish.
 func TestSlotOfIsFNV1aModuloTheTable(t *testing.T) {
-	for i := range candidateNames {
-		name := "n" + strconv.Itoa(i)
-		h := fnv.New64a()
-		if _, err := h.Write([]byte(name)); err != nil {
-			t.Fatalf("FNV-1a Write(%q) = %v, want nil", name, err)
-		}
-		if got, want := slotOf(name), h.Sum64()%nameTableSlots; got != want {
-			t.Fatalf("slotOf(%q) = %d, want FNV-1a modulo %d = %d", name, got, nameTableSlots, want)
+	for name, hash := range map[string]uint64{
+		"": 0xcbf29ce484222325, "a": 0xaf63dc4c8601ec8c, "foobar": 0x85944171f73967e8,
+	} {
+		if got, want := slotOf(name), hash%nameTableSlots; got != want {
+			t.Errorf("slotOf(%q) = %d, want FNV-1a modulo %d = %d", name, got, nameTableSlots, want)
 		}
 	}
 }

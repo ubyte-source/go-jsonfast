@@ -248,17 +248,9 @@ func IterateStringArray[T Text](data T, fn func(s T) error) error {
 // decoded name equals name. It stops at the match, so check a boundary object once
 // with IterateObject, which refuses malformed input and repeated names.
 func FindMember[T Text](data T, name string) (T, bool) {
-	d := bytesOf(data)
-	at, ok := memberStart(d, 0, bytesOf(name))
-	end := 0
-	if ok {
-		end, ok = skipValueAt(d, at)
-	}
-	if !ok {
-		var zero T
-		return zero, false
-	}
-	return view[T](d, at, end), true
+	c, ok := CursorOf(data).FindMember(name)
+	value, read := c.Raw()
+	return value, ok && read
 }
 
 // memberStart returns the index of the value of the first member of the object at or
@@ -304,17 +296,9 @@ func matchName(data []byte, i int, s []byte) (end int, equal, ok bool) {
 // FindElement returns the raw element at index of the array in data. It checks the
 // elements only up to that one, so check a boundary array once with ValidUTF8.
 func FindElement[T Text](data T, index int) (T, bool) {
-	d := bytesOf(data)
-	at, ok := elementStart(d, 0, index)
-	end := 0
-	if ok {
-		end, ok = skipValueAt(d, at)
-	}
-	if !ok {
-		var zero T
-		return zero, false
-	}
-	return view[T](d, at, end), true
+	c, ok := CursorOf(data).FindElement(index)
+	value, read := c.Raw()
+	return value, ok && read
 }
 
 // elementStart returns the index of the element at index of the array at or after
