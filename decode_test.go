@@ -226,7 +226,7 @@ func TestArenaTokenAtFillsTheRoomItHas(t *testing.T) {
 	room := make([]byte, len(body))
 	fit := arena{buf: room[:0]}
 	if value, _, _ := tokenAt(&fit, []byte(`"\n123"`), 0, len(body), anyBody); string(value) != body ||
-		&value[0] != &room[0] {
+		string(room) != body || cap(fit.buf) != len(body) {
 		t.Fatalf("a token that fills its room = %q in a chunk of %d, want %q in the chunk of %d it had",
 			value, cap(fit.buf), body, len(body))
 	}
