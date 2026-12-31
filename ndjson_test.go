@@ -30,16 +30,6 @@ const batchLine = `{"timestamp":"2024-01-15T12:30:45Z","message":"test syslog me
 // defaultBatch is the capacity NewBatchWriter documents for a capacity below 1.
 const defaultBatch = 4 << 10
 
-func TestBatchWriterZeroValueIsReady(t *testing.T) {
-	var w BatchWriter
-	w.AppendString(objectA1)
-	w.Append([]byte(oneArray))
-	if got := string(w.Bytes()); got != objectA1+"\n"+oneArray+"\n" || w.Len() != len(got) || w.Count() != 2 {
-		t.Fatalf("zero BatchWriter holds %q, Len %d, with %d records, want %q, %d, 2", got, w.Len(), w.Count(),
-			objectA1+"\n"+oneArray+"\n", len(got))
-	}
-}
-
 func TestNewBatchWriterGivesTheCapacityOrTheDefault(t *testing.T) {
 	for _, tc := range []struct{ capacity, want int }{
 		{defaultBatch / 2, defaultBatch / 2}, {1, 1}, {0, defaultBatch}, {-1, defaultBatch},
@@ -56,23 +46,13 @@ func TestNewBatchWriterGivesTheCapacityOrTheDefault(t *testing.T) {
 	}
 }
 
-func TestBatchWriterAppendsOneRecordPerLine(t *testing.T) {
-	w := NewBatchWriter(1)
-	w.Append([]byte(`{"line":1}`))
-	w.AppendString(`{"line":2}`)
-	want := "{\"line\":1}\n{\"line\":2}\n"
-	if got := string(w.Bytes()); got != want || w.Len() != len(want) || w.Count() != 2 {
-		t.Fatalf("batch = %q, Len %d, Count %d, want %q, %d, 2", got, w.Len(), w.Count(), want, len(want))
-	}
-}
-
 func TestBatchWriterResetEmptiesAndKeepsTheBuffer(t *testing.T) {
-	w := NewBatchWriter(0)
+	w := NewBatchWriter(keptBatch + 1)
 	w.AppendString("record")
 	w.Reset()
-	if w.Len() != 0 || w.Count() != 0 || cap(w.buf) != defaultBatch {
+	if w.Len() != 0 || w.Count() != 0 || cap(w.buf) != keptBatch+1 {
 		t.Fatalf("Reset left %d bytes, %d records, capacity %d, want 0, 0, %d",
-			w.Len(), w.Count(), cap(w.buf), defaultBatch)
+			w.Len(), w.Count(), cap(w.buf), keptBatch+1)
 	}
 }
 
@@ -113,13 +93,25 @@ func TestBatchWriterAppendAllocs(t *testing.T) {
 				len(w.Bytes()), 2*batchRecords, size)
 		}
 	})
-	record := []byte(strings.Repeat("r", defaultBatch/2-1))
+	record := []byte(strings.Repeat("r", defaultBatch/2))
 	assertAllocs(t, 2, func() { NewBatchWriter(1).Append(record) })
 	assertAllocs(t, 1, func() {
 		var grown BatchWriter
-		grown.Grow(len(record) + 1)
-		grown.Append(record)
+		grown.Grow(len(record))
+		grown.Append(record[1:])
 	})
+}
+
+func TestBatchWriterAppendCostIsLinear(t *testing.T) {
+	batch := func(records int) func() {
+		return func() {
+			var w BatchWriter
+			for range records {
+				w.AppendString(emptyObject)
+			}
+		}
+	}
+	assertCost(t, batch(roundTrips), batch(costScale*roundTrips), costScale)
 }
 
 // fillBatch appends records to w, through Append and AppendString in turn.
@@ -134,7 +126,7 @@ func fillBatch(w *BatchWriter, records []string) {
 }
 
 func FuzzBatchWriterAppend(f *testing.F) {
-	f.Add([]byte("\x07{\"a\":1}\x00\x03[1]"))
+	f.Add([]byte("\x07{\"a\":1}\x00\x03[1]\x01\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		records := lengthPrefixed(data)
 		var want strings.Builder
@@ -142,7 +134,7 @@ func FuzzBatchWriterAppend(f *testing.F) {
 			want.WriteString(record)
 			want.WriteString("\n")
 		}
-		for _, w := range []*BatchWriter{NewBatchWriter(1), AcquireBatchWriter()} {
+		for _, w := range []*BatchWriter{{}, NewBatchWriter(1), AcquireBatchWriter()} {
 			for range 2 {
 				fillBatch(w, records)
 				if string(w.Bytes()) != want.String() || w.Count() != len(records) || w.Len() != want.Len() {

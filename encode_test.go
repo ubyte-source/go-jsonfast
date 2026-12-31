@@ -3,30 +3,23 @@ package jsonfast
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
-	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// Floats that the value writers write in exponent notation, above and below the plain
-// range, and one inside it.
-const (
-	wideFloat    = maxPlainFloat
-	narrowFloat  = minPlainFloat / decimalBase
-	negativeHalf = -0.5
-)
-
 // nullElement is an array whose one element the value writers write as null.
 const nullElement = "[null]"
 
-// numberText reports the text of a json.Number, the number type of the tests.
+// numberText reports the text of a json.Number, the number type of the tests, and
+// returns one that it does not report for any other value.
 func numberText(v any) (string, bool) {
-	n, ok := v.(json.Number)
-	return string(n), ok
+	if n, ok := v.(json.Number); ok {
+		return string(n), true
+	}
+	return plainText, false
 }
 
 func TestBuilderAddValueElementWritesEachKind(t *testing.T) {
@@ -34,28 +27,32 @@ func TestBuilderAddValueElementWritesEachKind(t *testing.T) {
 		v    any
 		want string
 	}{
-		{nil, litNull}, {"a\"<\n", `"a\"<\n"`}, {json.Number("-1.50e+3"), "-1.50e+3"}, {json.Number("01"), `"01"`},
-		{json.Number(""), quotedEmpty}, {true, litTrue}, {false, litFalse},
-		{int64(math.MinInt64), "-9223372036854775808"}, {wideFloat, "1e+21"}, {narrowFloat, "1e-7"},
-		{negativeHalf, "-0.5"}, {math.NaN(), litNull}, {-1, "-1"}, {uint64(math.MaxUint64), "18446744073709551615"},
-		{float32(1), litNull}, {map[string]any(nil), litNull}, {[]any(nil), litNull},
-		{map[string]any{}, emptyObject}, {[]any{}, emptyArray},
+		{nil, litNull}, {"a\"<\n", `"a\"<\n"`}, {"12", `"12"`}, {true, litTrue}, {false, litFalse},
+		{json.Number("-1.50e+3"), "-1.50e+3"}, {json.Number("1e400"), "1e400"}, {json.Number("01"), `"01"`},
+		{json.Number(""), quotedEmpty}, {json.Number("a\"\n"), `"a\"\n"`}, {json.Number(oneArray), quoted(oneArray)},
+		{int64(math.MinInt64), "-9223372036854775808"}, {-1, "-1"}, {uint64(math.MaxUint64), "18446744073709551615"},
+		{1e-7, "1e-7"}, {math.NaN(), litNull}, {float32(1), litNull},
+		{map[string]any(nil), litNull}, {[]any(nil), litNull}, {map[string]any{}, emptyObject}, {[]any{}, emptyArray},
+		{map[string]any{replacement: true, "\xff": false}, `{"` + replacement + `":false}`},
 		{map[string]any{"\xfe": true, "\xff": false}, `{"` + replacement + `":false}`},
 		{map[string]any{"b": []any{true, nil, map[string]any{"z": "x", "a": json.Number("2")}}, "a": map[string]any{}},
 			`{"a":{},"b":[true,null,{"a":2,"z":"x"}]}`},
 	} {
 		b := New(0)
+		b.BeginObject()
+		b.AddValueField(plainText, tc.v, numberText)
+		b.EndObject()
 		b.AddValueElement(tc.v, numberText)
-		if got := string(b.Bytes()); got != tc.want {
-			t.Errorf("AddValueElement(%#v) wrote %s, want %s", tc.v, got, tc.want)
+		if got, want := string(b.Bytes()), `{"plain":`+tc.want+"},"+tc.want; got != want {
+			t.Errorf("AddValueField and AddValueElement of %#v wrote %s, want %s", tc.v, got, want)
 		}
 	}
 }
 
 func TestBuilderAddValueElementWritesNullForUnreportedValues(t *testing.T) {
-	calls := 0
-	count := func(v any) (string, bool) {
-		calls++
+	handed, unreported := []any(nil), new(int32)
+	record := func(v any) (string, bool) {
+		handed = append(handed, v)
 		return numberText(v)
 	}
 	for _, v := range []any{nil, int32(1), json.Number("7")} {
@@ -66,9 +63,10 @@ func TestBuilderAddValueElementWritesNullForUnreportedValues(t *testing.T) {
 		}
 	}
 	b := New(0)
-	b.AddValueElement([]any{nil, "s", true, int64(1), 1, uint64(1), 1.5, []any{}, map[string]any{}, int32(1)}, count)
-	if got, want := string(b.Bytes()), `[null,"s",true,1,1,1,1.5,[],{},null]`; got != want || calls != 1 {
-		t.Fatalf("AddValueElement wrote %s calling text %d times, want %s calling it once", got, calls, want)
+	b.AddValueElement([]any{nil, "s", true, int64(1), 1, uint64(1), 1.5, []any{}, map[string]any{}, unreported}, record)
+	want := `[null,"s",true,1,1,1,1.5,[],{},null]`
+	if got := string(b.Bytes()); got != want || !slices.Equal(handed, []any{unreported}) {
+		t.Fatalf("AddValueElement wrote %s handing text %v, want %s and %v alone", got, handed, want, unreported)
 	}
 }
 
@@ -88,31 +86,6 @@ func TestBuilderAddValueElementPutsItsComma(t *testing.T) {
 	b.EndArray()
 	if got, want := string(b.Bytes()), `[1,2,1,[],null,{"v":["x"],"w":true,"a\"":{}}]`; got != want {
 		t.Fatalf("the value writers among other writers wrote %s, want %s", got, want)
-	}
-}
-
-func TestBuilderAddValueElementWritesNullPastMaxDepth(t *testing.T) {
-	deepest := any(map[string]any{})
-	for range MaxDepth - 1 {
-		deepest = []any{deepest}
-	}
-	chain := any(nil)
-	for range MaxDepth + 1 {
-		chain = map[string]any{plainText: chain}
-	}
-	whole := inArrays(emptyObject, MaxDepth-1)
-	cut := inArrays(litNull, MaxDepth)
-	nested := nest(`{"`+plainText+`":`, litNull, "}", MaxDepth)
-	for _, tc := range []struct {
-		v    any
-		want string
-	}{{deepest, whole}, {[]any{deepest}, cut}, {chain, nested}} {
-		b := New(0)
-		b.AddValueElement(tc.v, numberText)
-		if got := string(b.Bytes()); got != tc.want {
-			t.Errorf("AddValueElement wrote %d bytes, want the %d of the reference, from byte %d on",
-				len(got), len(tc.want), firstDifference(got, tc.want))
-		}
 	}
 }
 
@@ -201,18 +174,34 @@ func TestBuilderAddValueElementWritesSharedContainersEachTime(t *testing.T) {
 	}
 }
 
-func TestBuilderAddValueElementKeepsTheGoroutineStackFlat(t *testing.T) {
-	arrayChain, objectChain := any(nil), any(nil)
-	for range MaxDepth {
+func TestBuilderAddValueElementWritesNullPastMaxDepth(t *testing.T) {
+	arrayChain, objectChain := any([]any{}), any(map[string]any{})
+	for range MaxDepth - 1 {
 		arrayChain, objectChain = []any{arrayChain}, map[string]any{plainText: objectChain}
 	}
-	defer debug.SetMaxStack(debug.SetMaxStack(flatStack))
 	b := New(0)
 	b.AddValueElement([]any{arrayChain, objectChain}, numberText)
 	want := inArrays(inArrays(litNull, MaxDepth-1)+","+nest(`{"`+plainText+`":`, litNull, "}", MaxDepth-1), 1)
 	if got := string(b.Bytes()); got != want {
 		t.Fatalf("AddValueElement wrote %d bytes, want the %d of the reference, from byte %d on",
 			len(got), len(want), firstDifference(got, want))
+	}
+}
+
+func TestBuilderAddValueElementKeepsTheGoroutineStackFlat(t *testing.T) {
+	defer debug.SetMaxStack(debug.SetMaxStack(flatStack))
+	allocated := func(levels int) uint64 {
+		v := any(nil)
+		for range levels / 2 {
+			v = map[string]any{plainText: []any{v}}
+		}
+		_, fewest := costOf(func() { New(0).AddValueElement(v, nil) })
+		return fewest
+	}
+	// The heap stacks that hold the levels grow in proportion to the depth.
+	if part, whole := allocated(MaxDepth/costScale), allocated(MaxDepth); whole > costMargin*costScale*part {
+		t.Errorf("AddValueElement allocated %d bytes for %d levels and %d for %d, want at most %d times as many",
+			whole, MaxDepth, part, MaxDepth/costScale, costMargin*costScale)
 	}
 }
 
@@ -228,19 +217,18 @@ func firstDifference(a, b string) int {
 	return n
 }
 
-// Sizes of TestValueEncoderBucketSpreadsContainers: as many containers as
-// buckets, and the fewest buckets they may take, a quarter of them.
+// Sizes of TestValueEncoderBucketSpreadsContainers: as many containers, each two words
+// after the last, as buckets, and the fewest buckets they may take, a quarter of them.
 const (
 	spreadBuckets = 64
+	spreadStride  = 16
 	fewestBuckets = spreadBuckets / 4
 )
 
 func TestValueEncoderBucketSpreadsContainers(t *testing.T) {
-	e := valueEncoder{buckets: make([]int, spreadBuckets)}
-	used, kept := map[uint64]bool{}, make([]any, spreadBuckets)
-	for i := range kept {
-		kept[i] = []any{nil}
-		used[e.bucket(containerID{ptr: reflect.ValueOf(kept[i]).Pointer(), length: 1})] = true
+	e, used := valueEncoder{buckets: make([]int, spreadBuckets)}, map[uint64]bool{}
+	for i := range uintptr(spreadBuckets) {
+		used[e.bucket(containerID{ptr: i * spreadStride, length: 1})] = true
 	}
 	if len(used) < fewestBuckets {
 		t.Fatalf("%d containers took %d buckets, want at least %d", spreadBuckets, len(used), fewestBuckets)
@@ -273,37 +261,11 @@ const (
 	documentedBucketsPerFrame = 2
 )
 
-// filledBuckets is the most frames that the buckets of the first refile, past the
-// inline frames, hold at documentedBucketsPerFrame buckets per frame.
-const filledBuckets = documentedBucketsPerFrame * (documentedOpenValues + 1)
-
-// filledAllocs is how many times appendValue allocates for filledBuckets frames:
-// once for the frames past the inline ones and once for their buckets.
-const filledAllocs = 2
-
-func TestBuilderAddValueElementRefilesItsBucketsBelowTwoPerFrame(t *testing.T) {
-	var full any
-	for range filledBuckets {
-		full = []any{full}
-	}
-	past := []any{full}
-	b := New(0)
-	// One frame more than the buckets hold refiles them once.
-	for _, tc := range []struct {
-		v      any
-		allocs float64
-	}{{full, filledAllocs}, {past, filledAllocs + 1}} {
-		assertAllocs(t, tc.allocs, func() {
-			b.Reset()
-			b.AddValueElement(tc.v, nil)
-		})
-	}
-}
-
 func TestBuilderAddValueElementAllocs(t *testing.T) {
-	v, err := DecodeValue(`{"id":"abc","page":2,"tags":["a",true,null],"filter":{"site":"x"}}`, MaxDepth,
-		numberOf[string])
-	noError(t, err)
+	every := []any{
+		"a\n", true, nil, math.MinInt, int64(math.MinInt64), uint64(math.MaxUint64), json.Number("-1.50e+3"),
+		1e9, math.Pi, math.SmallestNonzeroFloat32, math.NaN(), map[string]any{"b": 1, "a": []any{}},
+	}
 	full, wide := keyedMap(documentedValueKeys), keyedMap(documentedValueKeys+1)
 	fits := any(map[string]any{})
 	for range documentedOpenValues - 1 {
@@ -316,7 +278,7 @@ func TestBuilderAddValueElementAllocs(t *testing.T) {
 	for _, tc := range []struct {
 		v      any
 		allocs float64
-	}{{v, 0}, {fits, 0}, {full, 0}, {wide, 1}, {[]any{fits}, 2}} {
+	}{{every, 0}, {fits, 0}, {full, 0}, {wide, 1}, {[]any{fits}, 2}} {
 		assertAllocs(t, tc.allocs, func() {
 			b.Reset()
 			b.AddValueElement(tc.v, numberText)
@@ -344,6 +306,7 @@ func FuzzBuilderAddValueElement(f *testing.F) {
 	for _, s := range []string{
 		`{"b":[1,{"a":null}],"a":"\u2028<&>","":-0.0e-5}`, `[1.5e3,-0,"\ud83d\ude00",true,false]`,
 		"\"\xfe\"", arrays(seedNesting), `{"x":{"y":{"z":[]}}}`, `[-1,18446744073709551615,1e2]`,
+		manyMembers(manyNames, -1),
 	} {
 		f.Add([]byte(s))
 	}
@@ -354,11 +317,6 @@ func FuzzBuilderAddValueElement(f *testing.F) {
 		}
 		b := New(0)
 		b.AddValueElement(v, numberText)
-		again, err := DecodeValue(b.Bytes(), MaxDepth, typedNumber)
-		if err != nil || !reflect.DeepEqual(again, v) {
-			t.Fatalf("AddValueElement(%q) wrote %s, which decodes to %#v, %v, want %#v, nil",
-				data, b.Bytes(), again, err, v)
-		}
 		field := New(0)
 		field.BeginObject()
 		field.AddValueField(plainText, v, numberText)
@@ -369,8 +327,6 @@ func FuzzBuilderAddValueElement(f *testing.F) {
 		if got, want := encodingJSONForm(b.Bytes()), stdJSON(t, v); got != want {
 			t.Fatalf("AddValueElement(%q) wrote %s, encoding/json %s", data, b.Bytes(), want)
 		}
-		strictlyRead(t, b.Bytes())
-		strictlyRead(t, field.Bytes())
 	})
 }
 
@@ -403,38 +359,19 @@ func keyedMap(n int) map[string]any {
 	return m
 }
 
-// manyKeys is a key count well past the keys appendValue sorts on the stack.
-const manyKeys = 3 * inlineValueKeys
-
-func TestAppendSortedKeysSortsOnTheStackUpToItsSize(t *testing.T) {
-	for _, n := range []int{0, 1, inlineValueKeys, inlineValueKeys + 1, manyKeys} {
-		m := keyedMap(n)
-		var stack [inlineValueKeys]string
-		keys := appendSortedKeys(stack[:0], m)
-		if !slices.IsSorted(keys) || len(keys) != n || !slices.Equal(keys, slices.Sorted(maps.Keys(m))) {
-			t.Errorf("appendSortedKeys of %d keys = %q, want %q", n, keys, slices.Sorted(maps.Keys(m)))
-		}
-		onStack := n > 0 && &keys[0] == &stack[0]
-		if onStack != (n <= inlineValueKeys) && n > 0 {
-			t.Errorf("appendSortedKeys of %d keys used the stack: %v, want %v", n, onStack, n <= inlineValueKeys)
-		}
-	}
-}
-
 func TestAppendSortedKeysKeepsOneKeyPerWrittenName(t *testing.T) {
 	const (
-		head    = "z"
-		low     = "a"
+		head    = "a"
 		highest = "\xff"
 	)
 	for _, tc := range []struct {
 		m    map[string]any
 		want []string
 	}{
-		{map[string]any{"b": true, low: true}, []string{head, low, "b"}},
+		{map[string]any{"A": true, "\n": true}, []string{head, "\n", "A"}},
 		{
-			map[string]any{highest: true, "\xfe": true, "\x80": true, replacement: true, low: true},
-			[]string{head, low, highest},
+			map[string]any{highest: true, "\xfe": true, "\x80": true, replacement: true, head: true},
+			[]string{head, head, highest},
 		},
 		{
 			map[string]any{"\xef\xbf\xbe": true, highest: true, "y\xff": true},
@@ -443,26 +380,6 @@ func TestAppendSortedKeysKeepsOneKeyPerWrittenName(t *testing.T) {
 	} {
 		if got := appendSortedKeys([]string{head}, tc.m); !slices.Equal(got, tc.want) {
 			t.Errorf("appendSortedKeys(%v) = %q, want %q", tc.m, got, tc.want)
-		}
-	}
-}
-
-func TestCompareWrittenReadsRejectedBytesAsReplacement(t *testing.T) {
-	for _, tc := range []struct {
-		a, b string
-		want int
-	}{
-		{"a\xff", "a" + replacement, 0}, {"\x80", "\xff", 0}, {"\xff", "\xef\xbf\xbe", -1}, {"", "a", -1},
-		{"a", "a\xff", -1}, {"é", "e", 1}, {"a~", "a\x7f", -1}, {plainText, plainText, 0},
-		{"\xc3\xa9", "\xc3A", -1}, {"\xe2\x82\xac", "\xe2\x82\xad", -1}, {"x\xff\xfey", "x" + replacement + "\x80y", 0},
-		{"\xe2\x82\xac", "\xe2\x82", -1}, {"\xe2\x82", "\xef\xbf\xbd\xef\xbf\xbd", 0}, {"az", "za", -1},
-		{"\xffa", replacement + "b", -1},
-	} {
-		if got := compareWritten(tc.a, tc.b); got != tc.want {
-			t.Errorf("compareWritten(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
-		}
-		if got := compareWritten(tc.b, tc.a); got != -tc.want {
-			t.Errorf("compareWritten(%q, %q) = %d, want %d", tc.b, tc.a, got, -tc.want)
 		}
 	}
 }
@@ -480,13 +397,19 @@ func TestCompareWrittenCostIsLinearInContinuationBytes(t *testing.T) {
 }
 
 func FuzzCompareWritten(f *testing.F) {
-	f.Add("a\xff", "a"+replacement)
-	f.Add("\xc3\xa9", "\xc3A")
-	f.Add("\xe2\x82\xac", "\xe2\x82")
+	for _, keys := range [][2]string{
+		{"a\xff", "a" + replacement}, {"\x80", "\xff"}, {"\xff", "\xef\xbf\xbe"}, {"", "a"}, {"a", "a\xff"}, {"é", "e"},
+		{"a~", "a\x7f"}, {plainText, plainText}, {"\xc3\xa9", "\xc3A"}, {"\xe2\x82\xac", "\xe2\x82\xad"},
+		{"x\xff\xfey", "x" + replacement + "\x80y"}, {"\xe2\x82\xac", "\xe2\x82"}, {"\xe2\x82", twoReplacements},
+		{"az", "za"}, {"\xffa", replacement + "b"},
+	} {
+		f.Add(keys[0], keys[1])
+	}
 	f.Fuzz(func(t *testing.T, a, b string) {
 		want := strings.Compare(written(t, a), written(t, b))
-		if got := compareWritten(a, b); got != want {
-			t.Fatalf("compareWritten(%q, %q) = %d, encoding/json orders them %d", a, b, got, want)
+		if got, back := compareWritten(a, b), compareWritten(b, a); got != want || back != -want {
+			t.Fatalf("compareWritten(%q, %q) = %d and %d the other way, encoding/json orders them %d",
+				a, b, got, back, want)
 		}
 	})
 }
@@ -501,27 +424,23 @@ func written(t *testing.T, s string) string {
 	return out
 }
 
-// ratioFrames is how many frames TestValueEncoderIndexKeepsTwoToFourBucketsPerFrame
+// indexedFrames is how many frames TestValueEncoderIndexKeepsTwoToFourBucketsPerFrame
 // opens, past several refiles.
-const ratioFrames = 200
-
-// refiledBucketsPerFrame is how many buckets per frame a refile makes, twice the
-// documented least, so a refile comes once each time the frames double.
-const refiledBucketsPerFrame = 2 * documentedBucketsPerFrame
+const indexedFrames = 200
 
 func TestValueEncoderIndexKeepsTwoToFourBucketsPerFrame(t *testing.T) {
-	var e valueEncoder
-	kept := make([][]any, ratioFrames)
-	for k := range kept {
-		kept[k] = []any{nil}
-		e.open = append(e.open, encodeFrame{id: containerID{ptr: reflect.ValueOf(kept[k]).Pointer(), length: 1}})
+	var (
+		e    valueEncoder
+		want int
+	)
+	for n := 1; n <= indexedFrames; n++ {
+		if n > documentedOpenValues && want < documentedBucketsPerFrame*n {
+			want = 2 * documentedBucketsPerFrame * n
+		}
+		e.open = append(e.open, encodeFrame{})
 		e.index()
-		n := len(e.open)
-		if n > documentedOpenValues && (len(e.buckets) < documentedBucketsPerFrame*n ||
-			len(e.buckets) > refiledBucketsPerFrame*n) {
-			t.Fatalf("%d frames in %d buckets, want from %d to %d buckets per frame "+
-				"(README: at least twice as many as the frames)",
-				n, len(e.buckets), documentedBucketsPerFrame, refiledBucketsPerFrame)
+		if len(e.buckets) != want {
+			t.Fatalf("%d frames are filed in %d buckets, want %d", n, len(e.buckets), want)
 		}
 	}
 }

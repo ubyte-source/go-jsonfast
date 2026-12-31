@@ -20,42 +20,29 @@ func unmarshalScalar(raw []byte, v any) bool {
 		json.Unmarshal(raw, v) == nil
 }
 
-func TestDecodeBoolAcceptsOnlyTheTwoLiterals(t *testing.T) {
-	for _, tc := range []struct {
-		in       string
-		want, ok bool
-	}{
-		{litTrue, true, true},
-		{litFalse, false, true},
-		{"True", false, false},
-		{"FALSE", false, false},
-		{"tru", false, false},
-		{"falsex", false, false},
-		{" true", false, false},
-		{"1", false, false},
-		{litNull, false, false},
-		{"", false, false},
-	} {
-		got, ok := DecodeBool(tc.in)
-		gotBytes, okBytes := DecodeBool([]byte(tc.in))
-		if ok != tc.ok || got != tc.want || okBytes != ok || gotBytes != got {
-			t.Errorf("DecodeBool(%q) = %v, %v and %v, %v; want %v, %v",
-				tc.in, got, ok, gotBytes, okBytes, tc.want, tc.ok)
+// scalarTarget returns the fuzz target that compares the two forms of a decoder of a
+// scalar with encoding/json.
+func scalarTarget[V comparable](
+	fromString func(string) (V, bool), fromBytes func([]byte) (V, bool),
+) func(t *testing.T, s string) {
+	return func(t *testing.T, s string) {
+		t.Helper()
+		var want V
+		wantOK := unmarshalScalar([]byte(s), &want)
+		got, ok := fromString(s)
+		gotBytes, okBytes := fromBytes([]byte(s))
+		if !sameScalar(got, ok, want, wantOK) || !sameScalar(gotBytes, okBytes, want, wantOK) {
+			t.Fatalf("decoding %q = %v, %v and %v, %v; encoding/json = %v, %v",
+				s, got, ok, gotBytes, okBytes, want, wantOK)
 		}
 	}
 }
 
 func FuzzDecodeBool(f *testing.F) {
-	for _, s := range []string{litTrue, litFalse, "t", " true", litNull} {
-		f.Add([]byte(s))
+	for _, s := range []string{litTrue, litFalse, "True", "FALSE", "tru", "falsex", " true", "1", litNull, ""} {
+		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, raw []byte) {
-		got, ok := DecodeBool(raw)
-		var std bool
-		if stdOK := unmarshalScalar(raw, &std); !sameScalar(got, ok, std, stdOK) {
-			t.Fatalf("DecodeBool(%q) = %v, %v; encoding/json = %v, %v", raw, got, ok, std, stdOK)
-		}
-	})
+	f.Fuzz(scalarTarget(DecodeBool[string], DecodeBool[[]byte]))
 }
 
 // negative returns the number text s with a minus sign.
@@ -81,20 +68,7 @@ func integerCases() []string {
 		"9223372036854775808", "-9223372036854775809", "18446744073709551615", "18446744073709551616",
 		"-18446744073709551615", "36893488147419103232", "99999999999999999999", "-99999999999999999999",
 		digits('9', manyDigits), tenTo(manyDigits), negative(digits('9', manyDigits)),
-		"", "-", "+1", "01", "-01", "00", "1.5", "1e5", "1 ", " 1", "0x1", "１",
-	}
-}
-
-func TestDecodeInt64MatchesStrconv(t *testing.T) {
-	for _, in := range integerCases() {
-		want, err := strconv.ParseInt(in, decimalRadix, intBits)
-		wantOK := err == nil && integerGrammar().MatchString(in)
-		got, ok := DecodeInt64([]byte(in))
-		gotString, okString := DecodeInt64(in)
-		if !sameScalar(got, ok, want, wantOK) || okString != ok || gotString != got {
-			t.Errorf("DecodeInt64(%q) = %d, %v and %d, %v; strconv = %d, %v",
-				in, got, ok, gotString, okString, want, err)
-		}
+		"", "-", "+1", "01", "-01", "00", "1.5", "1e5", "1 ", " 1", "0x1", "１", litNull,
 	}
 }
 
@@ -102,42 +76,14 @@ func FuzzDecodeInt64(f *testing.F) {
 	for _, s := range integerCases() {
 		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, s string) {
-		got, ok := DecodeInt64(s)
-		var std int64
-		if stdOK := unmarshalScalar([]byte(s), &std); !sameScalar(got, ok, std, stdOK) {
-			t.Fatalf("DecodeInt64(%q) = %d, %v; encoding/json = %d, %v", s, got, ok, std, stdOK)
-		}
-	})
-}
-
-func TestDecodeUint64MatchesStrconv(t *testing.T) {
-	for _, in := range integerCases() {
-		want, err := strconv.ParseUint(in, decimalRadix, intBits)
-		wantOK := err == nil && integerGrammar().MatchString(in)
-		got, ok := DecodeUint64(in)
-		gotBytes, okBytes := DecodeUint64([]byte(in))
-		if !sameScalar(got, ok, want, wantOK) || okBytes != ok || gotBytes != got {
-			t.Errorf("DecodeUint64(%q) = %d, %v and %d, %v; strconv = %d, %v",
-				in, got, ok, gotBytes, okBytes, want, err)
-		}
-	}
-	if got, ok := DecodeUint64("-0"); !sameScalar(got, ok, 0, false) {
-		t.Errorf("DecodeUint64(\"-0\") = %d, %v, want 0, false for the minus sign", got, ok)
-	}
+	f.Fuzz(scalarTarget(DecodeInt64[string], DecodeInt64[[]byte]))
 }
 
 func FuzzDecodeUint64(f *testing.F) {
 	for _, s := range integerCases() {
 		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, s string) {
-		got, ok := DecodeUint64(s)
-		var std uint64
-		if stdOK := unmarshalScalar([]byte(s), &std); !sameScalar(got, ok, std, stdOK) {
-			t.Fatalf("DecodeUint64(%q) = %d, %v; encoding/json = %d, %v", s, got, ok, std, stdOK)
-		}
-	})
+	f.Fuzz(scalarTarget(DecodeUint64[string], DecodeUint64[[]byte]))
 }
 
 // limitPrecision is the precision roundingLimit adds at, room for the largest
@@ -153,7 +99,7 @@ func roundingLimit(largest, lower float64) string {
 }
 
 // floatCases returns number texts around the float bounds of limit, the digits
-// roundingLimit gives, and away from them.
+// roundingLimit gives, texts away from them, and those that strconv may misread.
 func floatCases(limit string) []string {
 	under := limit[:len(limit)-1] + string(limit[len(limit)-1]-1)
 	// bumped passes limit by one in its second digit, a lower tail after it.
@@ -163,7 +109,12 @@ func floatCases(limit string) []string {
 	scaled := func(mantissa, tail string, exp int) string {
 		return fmt.Sprintf("%s.%s%se%d", mantissa[:1], mantissa[1:], tail, exp)
 	}
-	return []string{
+	misread := misreadNumbers(manyDigits)
+	long := make([]string, len(misread))
+	for i, n := range misread {
+		long[i] = n.long
+	}
+	return append([]string{
 		limit, under, negative(limit), negative(under), limit + ".0", under + ".999999999999999999999",
 		bumped, fmt.Sprintf("9e%d", top-1), fmt.Sprintf("9e%d", top),
 		digits('9', len(limit)), negative(digits('9', len(limit))) + ".5",
@@ -178,21 +129,9 @@ func floatCases(limit string) []string {
 		"1e00000000000000000000000000000000000000400", "1e-00000000000000000000000000000400", "-1e400",
 		digits('9', manyDigits), "0." + digits('0', manyDigits) + "1", "0", "-0", "3.14", "-2.5", "1e10",
 		"1.5E-3", "1E+2", "1e-400", "0.0e999", "", "NaN", "Inf", "+1", ".5", "1.", "1e", "1e+", "0x10", "1_000", " 1",
-	}
-}
-
-func TestDecodeFloat64MatchesStrconv(t *testing.T) {
-	limit := roundingLimit(math.MaxFloat64, math.Nextafter(math.MaxFloat64, 0))
-	for _, in := range floatCases(limit) {
-		want, err := strconv.ParseFloat(in, float64Bits)
-		wantOK := err == nil && numberGrammar().MatchString(in)
-		got, ok := DecodeFloat64(in)
-		gotBytes, okBytes := DecodeFloat64([]byte(in))
-		if ok != wantOK || ok && !sameBits(got, want) || !ok && got != 0 || okBytes != ok || !sameBits(gotBytes, got) {
-			t.Errorf("DecodeFloat64(%.40q) = %g, %v and %g, %v; strconv = %g, %v",
-				in, got, ok, gotBytes, okBytes, want, err)
-		}
-	}
+		// Halfway between 1 and the next float32, which rounds to even, and just past it.
+		"1.000000059604644775390625", "1.00000005960464477539062500001",
+	}, long...)
 }
 
 // nearestFloat returns the float of bitSize nearest to the JSON number s, and
@@ -229,16 +168,24 @@ func sameBits(a, b float64) bool {
 	return math.Float64bits(a) == math.Float64bits(b)
 }
 
-// fuzzFloat checks what decode makes of s at bitSize against nearestFloat.
-func fuzzFloat(t *testing.T, grammar *regexp.Regexp, s string, bitSize int, decode func(string) (float64, bool)) {
-	t.Helper()
-	got, ok := decode(s)
-	want, wantOK := 0.0, false
-	if grammar.MatchString(s) {
-		want, wantOK = nearestFloat(s, bitSize)
-	}
-	if ok != wantOK || !sameBits(got, want) {
-		t.Fatalf("decoding %.60q at %d bits = %g, %v; big.Rat = %g, %v", s, bitSize, got, ok, want, wantOK)
+// floatTarget returns the fuzz target that compares the two forms of a decoder of
+// floats of bitSize with nearestFloat.
+func floatTarget[V float32 | float64](
+	bitSize int, fromString func(string) (V, bool), fromBytes func([]byte) (V, bool),
+) func(t *testing.T, s string) {
+	grammar := numberGrammar()
+	return func(t *testing.T, s string) {
+		t.Helper()
+		want, wantOK := 0.0, false
+		if grammar.MatchString(s) {
+			want, wantOK = nearestFloat(s, bitSize)
+		}
+		got, ok := fromString(s)
+		gotBytes, okBytes := fromBytes([]byte(s))
+		if ok != wantOK || okBytes != wantOK || !sameBits(float64(got), want) || !sameBits(float64(gotBytes), want) {
+			t.Fatalf("decoding %.60q at %d bits = %g, %v and %g, %v; big.Rat = %g, %v",
+				s, bitSize, got, ok, gotBytes, okBytes, want, wantOK)
+		}
 	}
 }
 
@@ -246,28 +193,14 @@ func FuzzDecodeFloat64(f *testing.F) {
 	for _, s := range floatCases(roundingLimit(math.MaxFloat64, math.Nextafter(math.MaxFloat64, 0))) {
 		f.Add(s)
 	}
-	for _, tc := range misreadNumbers(manyDigits) {
-		f.Add(tc.long)
-	}
-	grammar := numberGrammar()
-	f.Fuzz(func(t *testing.T, s string) {
-		fuzzFloat(t, grammar, s, float64Bits, DecodeFloat64[string])
-	})
+	f.Fuzz(floatTarget(float64Bits, DecodeFloat64[string], DecodeFloat64[[]byte]))
 }
 
-func TestDecodeFloat32RoundsOnceAndRejectsOverflow(t *testing.T) {
-	limit := roundingLimit(math.MaxFloat32, float64(math.Nextafter32(math.MaxFloat32, 0)))
-	for _, in := range floatCases(limit) {
-		want, err := strconv.ParseFloat(in, float32Bits)
-		wantOK := err == nil && numberGrammar().MatchString(in)
-		got, ok := DecodeFloat32([]byte(in))
-		gotString, okString := DecodeFloat32(in)
-		if ok != wantOK || ok && !sameBits(float64(got), float64(float32(want))) || !ok && got != 0 || okString != ok ||
-			!sameBits(float64(gotString), float64(got)) {
-			t.Errorf("DecodeFloat32(%.40q) = %g, %v and %g, %v; strconv = %g, %v",
-				in, got, ok, gotString, okString, want, err)
-		}
+func FuzzDecodeFloat32(f *testing.F) {
+	for _, s := range floatCases(roundingLimit(math.MaxFloat32, float64(math.Nextafter32(math.MaxFloat32, 0)))) {
+		f.Add(s)
 	}
+	f.Fuzz(floatTarget(float32Bits, DecodeFloat32[string], DecodeFloat32[[]byte]))
 }
 
 // Digit counts of the long numbers: manyDigits passes every bound; strconv may
@@ -367,16 +300,6 @@ func TestDecodeFloat64ReadsWhatStrconvMisreads(t *testing.T) {
 	}
 }
 
-func TestDecodeFloat32RoundsHalfwayToEven(t *testing.T) {
-	if got, ok := DecodeFloat32("1.00000005960464477539062500001"); !ok || got != math.Nextafter32(1, 2) {
-		t.Errorf("DecodeFloat32 rounded a value just past the halfway point to %g, %v, want %g, true", got, ok,
-			math.Nextafter32(1, 2))
-	}
-	if got, ok := DecodeFloat32("1.000000059604644775390625"); !ok || got != 1 {
-		t.Errorf("DecodeFloat32 rounded the halfway point to %g, %v, want the even 1", got, ok)
-	}
-}
-
 // The bound and exponents of TestExponentOfSaturatesAtItsBound, past what a
 // 32-bit int holds once multiplied by ten.
 const (
@@ -400,37 +323,17 @@ func TestExponentOfSaturatesAtItsBound(t *testing.T) {
 	}
 }
 
-func FuzzDecodeFloat32(f *testing.F) {
-	for _, s := range floatCases(roundingLimit(math.MaxFloat32, float64(math.Nextafter32(math.MaxFloat32, 0)))) {
-		f.Add(s)
-	}
-	for _, tc := range misreadNumbers(manyDigits) {
-		f.Add(tc.long)
-	}
-	grammar := numberGrammar()
-	decode := func(s string) (float64, bool) {
-		v, ok := DecodeFloat32(s)
-		return float64(v), ok
-	}
-	f.Fuzz(func(t *testing.T, s string) {
-		fuzzFloat(t, grammar, s, float32Bits, decode)
-	})
-}
-
 func TestDecodeBoolAndNumbersAllocs(t *testing.T) {
-	huge := []byte(digits('9', hugeDigits))
-	assertAllocs(t, 0, func() {
-		_, _ = DecodeBool([]byte(litTrue))
-		_, _ = DecodeInt64("-9223372036854775808")
-		_, _ = DecodeUint64([]byte("18446744073709551615"))
-		_, _ = DecodeFloat64("-12.5e3")
-		_, _ = DecodeFloat32([]byte("3.25"))
-		_ = IsNumber("-0.5e-7")
-	})
-	misread := misreadNumbers(hugeDigits + 1)
+	integers, misread := integerCases(), misreadNumbers(hugeDigits+1)
 	cases64 := floatCases(roundingLimit(math.MaxFloat64, math.Nextafter(math.MaxFloat64, 0)))
 	cases32 := floatCases(roundingLimit(math.MaxFloat32, float64(math.Nextafter32(math.MaxFloat32, 0))))
 	assertAllocs(t, 0, func() {
+		_, _ = DecodeBool([]byte(litTrue))
+		_ = IsNumber("-0.5e-7")
+		for _, in := range integers {
+			_, _ = DecodeInt64(in)
+			_, _ = DecodeUint64(in)
+		}
 		for _, tc := range misread {
 			_, _ = DecodeFloat64(tc.long)
 			_, _ = DecodeFloat32(tc.long)
@@ -441,12 +344,6 @@ func TestDecodeBoolAndNumbersAllocs(t *testing.T) {
 		for _, in := range cases32 {
 			_, _ = DecodeFloat32(in)
 		}
-	})
-	assertAllocs(t, 0, func() {
-		_, _ = DecodeInt64(huge)
-		_, _ = DecodeInt64("-99999999999999999999")
-		_, _ = DecodeUint64(huge)
-		_, _ = DecodeUint64("-99999999999999999999")
 	})
 }
 
@@ -550,11 +447,6 @@ func BenchmarkDecodeFloat32(b *testing.B) {
 // numberGrammar is the number rule written as a regular expression.
 func numberGrammar() *regexp.Regexp {
 	return regexp.MustCompile(`^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$`)
-}
-
-// integerGrammar is the number rule without fraction and exponent.
-func integerGrammar() *regexp.Regexp {
-	return regexp.MustCompile(`^-?(0|[1-9]\d*)$`)
 }
 
 func TestIsNumberFollowsTheNumberGrammar(t *testing.T) {

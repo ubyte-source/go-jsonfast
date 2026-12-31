@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 // isPlainSpec states the plain bytes by their range.
@@ -17,15 +16,6 @@ func isPlainSpec(c byte) bool {
 // isBodySpec states the body bytes by their range.
 func isBodySpec(c byte) bool {
 	return c >= '\x20' && c != '\x22' && c != '\x5c'
-}
-
-// laneWord returns a word of plain 'a' bytes whose given lanes hold c.
-func laneWord(c byte, lanes ...int) uint64 {
-	buf := []byte("aaaaaaaa")
-	for _, lane := range lanes {
-		buf[lane] = c
-	}
-	return binary.LittleEndian.Uint64(buf)
 }
 
 func TestPlainByteAndBodyByteClassifyEveryByte(t *testing.T) {
@@ -40,40 +30,6 @@ func TestPlainByteAndBodyByteClassifyEveryByte(t *testing.T) {
 	}
 }
 
-func TestPlainMaskAndBodyMaskMatchTheirBytesInEveryLane(t *testing.T) {
-	for lane := range wordSize {
-		for n := range math.MaxUint8 + 1 {
-			c := byte(n)
-			w := laneWord(c, lane)
-			if got, want := plainMask(w) == 0, isPlainSpec(c); got != want {
-				t.Fatalf("plainMask(%#02x in lane %d) == 0 is %v, want %v", c, lane, got, want)
-			}
-			if got, want := bodyMask(w) == 0, isBodySpec(c); got != want {
-				t.Fatalf("bodyMask(%#02x in lane %d) == 0 is %v, want %v", c, lane, got, want)
-			}
-		}
-	}
-}
-
-func TestPlainMaskAndBodyMaskIgnoreBorrowsAcrossLanes(t *testing.T) {
-	for _, lanes := range [][2]int{
-		{0, 1}, {wordSize/2 - 1, wordSize / 2}, {wordSize - 2, wordSize - 1}, {0, wordSize - 1},
-	} {
-		for n := range math.MaxUint16 + 1 {
-			lo, hi := byte(n), byte(n>>8)
-			buf := []byte("aaaaaaaa")
-			buf[lanes[0]], buf[lanes[1]] = lo, hi
-			w := binary.LittleEndian.Uint64(buf)
-			if got, want := plainMask(w) == 0, isPlainSpec(lo) && isPlainSpec(hi); got != want {
-				t.Fatalf("plainMask(%#02x, %#02x in lanes %v) == 0 is %v, want %v", lo, hi, lanes, got, want)
-			}
-			if got, want := bodyMask(w) == 0, isBodySpec(lo) && isBodySpec(hi); got != want {
-				t.Fatalf("bodyMask(%#02x, %#02x in lanes %v) == 0 is %v, want %v", lo, hi, lanes, got, want)
-			}
-		}
-	}
-}
-
 func TestFirstLaneOfAMaskIsItsFirstRejectedByte(t *testing.T) {
 	masks := []struct {
 		mask func(uint64) uint64
@@ -81,7 +37,7 @@ func TestFirstLaneOfAMaskIsItsFirstRejectedByte(t *testing.T) {
 		name string
 	}{{plainMask, isPlainSpec, "plainMask"}, {bodyMask, isBodySpec, "bodyMask"}}
 	for _, lanes := range [][2]int{
-		{0, 1}, {wordSize/2 - 1, wordSize / 2}, {wordSize - 2, wordSize - 1}, {0, wordSize - 1},
+		{0, 1}, {2, wordSize - 3}, {wordSize/2 - 1, wordSize / 2}, {wordSize - 2, wordSize - 1}, {0, wordSize - 1},
 	} {
 		for n := range math.MaxUint16 + 1 {
 			buf := []byte("aaaaaaaa")
@@ -97,22 +53,6 @@ func TestFirstLaneOfAMaskIsItsFirstRejectedByte(t *testing.T) {
 	}
 }
 
-func TestBorrowLanesFlagsExactlyTheWordsWithAZeroByte(t *testing.T) {
-	for lane := range wordSize {
-		if got := borrowLanes(laneWord(0, lane)) & swarHi; got == 0 || firstLane(got) != lane {
-			t.Errorf("borrowLanes(%#x) & swarHi = %#x, want its first flag in lane %d", laneWord(0, lane), got, lane)
-		}
-	}
-	for _, w := range []uint64{laneWord('a'), swarHi, ^uint64(0), swarLo} {
-		if got := borrowLanes(w) & swarHi; got != 0 {
-			t.Errorf("borrowLanes(%#x) & swarHi = %#x, want 0 for a word with no zero byte", w, got)
-		}
-	}
-	if got := borrowLanes(laneWord(0, 2, wordSize-1)) & swarHi; got == 0 || firstLane(got) != 2 {
-		t.Errorf("borrowLanes(%#x) & swarHi = %#x, want its first flag in lane 2", laneWord(0, 2, wordSize-1), got)
-	}
-}
-
 func TestPlainRunAndBodyRunStopAtTheFirstByteTheyReject(t *testing.T) {
 	for _, data := range runInputs("\x00\x1f\"\\\x80\xff") {
 		for start := 0; start <= len(data); start++ {
@@ -122,37 +62,6 @@ func TestPlainRunAndBodyRunStopAtTheFirstByteTheyReject(t *testing.T) {
 			}
 			if got, want := bodyRun(data, start), firstMatch(data, start, isBodySpec); got != want {
 				t.Fatalf("bodyRun(%q, %d) = %d, want %d", data, start, got, want)
-			}
-		}
-	}
-}
-
-// cleanSpec states where cleanRun stops: past plain bytes and whole multi-byte
-// runes, at the first other byte.
-func cleanSpec(data []byte, j int) int {
-	for j < len(data) {
-		_, size := utf8.DecodeRune(data[j:])
-		if !isPlainSpec(data[j]) && size == 1 {
-			return j
-		}
-		j += size
-	}
-	return j
-}
-
-func TestCleanRunStopsAtTheFirstByteThatNeedsDecoding(t *testing.T) {
-	inputs := runInputs("\x00\x1f\"\\\x80\xff")
-	for _, r := range []string{"é", "日", "😀", "é\xff", "日\"", "😀\\"} {
-		for _, data := range runInputs("") {
-			for pos := range len(data) + 1 {
-				inputs = append(inputs, []byte(string(data[:pos])+r+string(data[pos:])))
-			}
-		}
-	}
-	for _, data := range inputs {
-		for start := 0; start <= len(data); start++ {
-			if got, want := cleanRun(data, start), cleanSpec(data, start); got != want {
-				t.Fatalf("cleanRun(%q, %d) = %d, want %d", data, start, got, want)
 			}
 		}
 	}

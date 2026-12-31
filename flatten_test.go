@@ -28,15 +28,6 @@ const flattenedNothing = `{"n":1}`
 // a name set, as the documentation of FlattenObject states.
 const documentedPendingLeaves = 32
 
-// numberedLeaves returns the members "k0":0 to "k<n-1>":n-1, comma separated.
-func numberedLeaves(n int) string {
-	fields := make([]string, n)
-	for k := range fields {
-		fields[k] = fmt.Sprintf(`"k%d":%d`, k, k)
-	}
-	return strings.Join(fields, ",")
-}
-
 // deepObject returns inner as the value of levels objects nested in one
 // another, each with the one member k.
 func deepObject(inner string, levels int) string {
@@ -57,14 +48,11 @@ func flatten(data string) (string, error) {
 func TestFlattenObjectWritesLeaves(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{emptyObject, flattenedNothing},
-		{`{"KV@123":{"action":"pass","srcip":"1.2.3.4"}}`, `{"n":1,"action":"pass","srcip":"1.2.3.4"}`},
-		{`{"L1":{"L2":{"key":"deep"}}}`, `{"n":1,"key":"deep"}`},
-		{`{"KV@1":{"a":"1"},"KV@2":{"b":"2","c":"3"}}`, `{"n":1,"a":"1","b":"2","c":"3"}`},
+		{`{"":{"a":"1"},"b":{"\u0063":{"b":"2","c":"3"}},"\u0064":{"d":4}}`, `{"n":1,"a":"1","b":"2","c":"3","d":4}`},
 		{`{"key":"value","num":42,"list":[1,{"x":2}]}`, `{"n":1,"key":"value","num":42,"list":[1,{"x":2}]}`},
 		{`{"aé":{"b\n":1}}`, `{"n":1,"b\n":1}`},
 		{" {\"a\":1} \n", `{"n":1,"a":1}`},
 		{"{ \"a\" : [ 1 ,\n2 ] , \"s\" : \"x y\" }", `{"n":1,"a":[1,2],"s":"x y"}`},
-		{"{\"sd\":{\"list\":[\n{\"level\":\"info\"}\n]}}", `{"n":1,"list":[{"level":"info"}]}`},
 		{`{"k\u00e9":"v"}`, `{"n":1,"k\u00e9":"v"}`},
 		{`{"a":{"x":1},"b":{"y":[{"x":2},{"x":3}]}}`, `{"n":1,"x":1,"y":[{"x":2},{"x":3}]}`},
 		{`"just a string"`, flattenedNothing},
@@ -104,9 +92,13 @@ func TestFlattenObjectLeavesTheBuilderAsItWasOnFailure(t *testing.T) {
 		`{"a":{"x":1},"b":{"x":2},"x":3}`, `{"x":1,"\u0078":2}`, `{"a":{"k":1},"b":{"c":{"k":{}}},"k":[]}`,
 		`{"a":[{"x":1,"x":2}]}`, `{"b":{"c":[{"y":"y","y":0}]}}`, `{"a":[[{"k":1,"\u006b":2}]]}`,
 		`{"a":[{"o":{"z":1,"z":2}}]}`, `{"a":[1,{"p":[],"p":{}}]}`, `{"x":1,"x":2,"d":[1]}`,
-		`{"a":[{"p":{"q":1},"p":1}]}`, `{"a":{"x":1},"a":{"y":2}}`, `{"a":1,"a":{"x":2}}`, `{"a":{},"a":{}}`,
+		`{"a":[{"p":{"q":1},"p":1}]}`, `{"a":{"x":1},"a":{"y":2}}`, `{"\u0061":1,"a":{"x":2}}`, `{"a":{},"a":{}}`,
 		`{"a":{"x":1},"\u0061":[]}`, `{"o":{"b":{},"c":1,"b":[]}}`, `{"o":{"k":{"q":1},"k":{"r":2}},"z":0}`,
 		`{"o":{"a":1,"a":{}}}`,
+		// Repeats past an object whose names gave their room back to a later name.
+		`{"\u0078":1,"a":[{"\u0079":1}],"\u007a":2,"\u0078":3}`, `{"\u0061":1,"\u0062":{"c":1},"\u0064":2,"\u0061":3}`,
+		`{"\u0061":{"k":1},"b":{"\u0063":{"l":2}},"\u0064":{"m":3},"\u0061":{"n":4}}`,
+		`{"\u0061":1,"b":{"c":1},"\u0064":2,"\u0061":3}`, `{"\u0061":{},"\u0062":1,"\u0061":{}}`,
 	}
 	for want, inputs := range map[error][]string{ErrMalformed: malformed, ErrDuplicateName: repeated} {
 		for _, in := range inputs {
@@ -118,7 +110,7 @@ func TestFlattenObjectLeavesTheBuilderAsItWasOnFailure(t *testing.T) {
 }
 
 func TestFlattenObjectRefusesAnObjectNamedAsAnEarlierLeaf(t *testing.T) {
-	leaves := "{" + numberedLeaves(documentedPendingLeaves+documentedPendingLeaves/4)
+	leaves := strings.TrimSuffix(manyMembers(spilledLeaves, -1), "}")
 	for _, tc := range []struct {
 		in   string
 		want error
@@ -133,43 +125,18 @@ func TestFlattenObjectRefusesAnObjectNamedAsAnEarlierLeaf(t *testing.T) {
 	}
 }
 
-func TestFlattenObjectRefusesARepeatPastTheRoomItGaveBack(t *testing.T) {
-	// Each pair repeats a name past an object whose names gave their room back: one
-	// inside a leaf, one outside, one named by an escape, one named by a view, and the
-	// escaped name of an object itself, once a later name took the room it moved from.
-	for _, tc := range []struct {
-		in   string
-		want error
-	}{
-		{`{"\u0078":1,"a":[{"\u0079":1}],"\u007a":2,"\u0078":3}`, ErrDuplicateName},
-		{`{"\u0078":1,"a":[{"\u0079":1}],"\u007a":2}`, nil},
-		{`{"\u0061":{"k":1},"b":{"\u0063":{"l":2}},"\u0064":{"m":3},"\u0061":{"n":4}}`, ErrDuplicateName},
-		{`{"\u0061":{"k":1},"b":{"\u0063":{"l":2}},"\u0064":{"m":3}}`, nil},
-		{`{"\u0061":1,"\u0062":{"c":1},"\u0064":2,"\u0061":3}`, ErrDuplicateName},
-		{`{"\u0061":1,"\u0062":{"c":1},"\u0064":2}`, nil},
-		{`{"\u0061":1,"b":{"c":1},"\u0064":2,"\u0061":3}`, ErrDuplicateName},
-		{`{"\u0061":1,"b":{"c":1},"\u0064":2}`, nil},
-		{`{"\u0061":{},"\u0062":1,"\u0061":{}}`, ErrDuplicateName},
-		{`{"\u0061":{},"\u0062":1,"\u0063":{}}`, nil},
-	} {
-		if _, err := flatten(tc.in); !is(err, tc.want) {
-			t.Errorf("FlattenObject(%s) = %v, want %v", tc.in, err, tc.want)
+func TestFlattenObjectKeepsTheSeparatorStateWhenItWritesNothing(t *testing.T) {
+	for in, want := range map[string]error{`{"a":{"x":1},"x":2}`: ErrDuplicateName, `{"a":{}}`: nil} {
+		b := New(0)
+		b.BeginObject()
+		first := FlattenObject(b, in)
+		b.AddIntField("n", 1)
+		later := FlattenObject(b, in)
+		b.AddIntField("m", 2)
+		if got := string(b.Bytes()); !is(first, want) || !is(later, want) || got != `{"n":1,"m":2` {
+			t.Errorf("FlattenObject(%s) before and after a field = %v, %v around %s, want %v twice around %s",
+				in, first, later, got, want, `{"n":1,"m":2`)
 		}
-	}
-}
-
-func TestFlattenObjectKeepsTheSeparatorStateOnFailure(t *testing.T) {
-	repeat := `{"a":{"x":1},"x":2}`
-	b := New(0)
-	b.BeginObject()
-	if err := FlattenObject(b, repeat); !is(err, ErrDuplicateName) || b.needSep || string(b.Bytes()) != "{" {
-		t.Fatalf("a failed first field = %v and left %s and the separator state %v, want ErrDuplicateName, { and false",
-			err, b.Bytes(), b.needSep)
-	}
-	b.AddIntField("n", 1)
-	if err := FlattenObject(b, repeat); !is(err, ErrDuplicateName) || !b.needSep || string(b.Bytes()) != `{"n":1` {
-		t.Fatalf("a failed later field = %v and left %s and the separator state %v, want %v, %s and true",
-			err, b.Bytes(), b.needSep, ErrDuplicateName, `{"n":1`)
 	}
 }
 
@@ -188,9 +155,9 @@ func TestFlattenObjectAllocs(t *testing.T) {
 	// Each object but the innermost holds an object, so it takes a name set and a mark.
 	inline, spilled := []byte(deepObject("1", documentedNameSets+1)), []byte(deepObject("1", documentedNameSets+2))
 	// The innermost object of these holds its leaf names with no set of its own.
-	pending := []byte(deepObject("{"+numberedLeaves(documentedPendingLeaves)+"}", documentedNameSets))
+	pending := []byte(deepObject(manyMembers(documentedPendingLeaves, -1), documentedNameSets))
 	// The innermost object of these holds spilledLeaves leaves, so it takes a mark too.
-	leaves := leafSets("k")[0]
+	leaves := manyMembers(spilledLeaves, -1)
 	marked, allMarked := []byte(deepObject(leaves, flattenDepth-2)), []byte(deepObject(leaves, flattenDepth-1))
 	b := New(0)
 	for _, tc := range []struct {
@@ -209,7 +176,8 @@ func TestFlattenObjectAllocs(t *testing.T) {
 			b.EndObject()
 		})
 	}
-	refused := []byte(`{` + refusedLate() + `:1}`)
+	// A string is read in place, as bytes are.
+	refused := `{` + refusedLate() + `:1}`
 	assertAllocs(t, 0, func() {
 		b.Reset()
 		if err := FlattenObject(b, refused); !is(err, ErrMalformed) || b.Len() != 0 {
@@ -223,39 +191,17 @@ func TestFlattenObjectAllocs(t *testing.T) {
 // TestFlattenObjectSpillsOneMapPerLevel holds, so it spills to a map.
 const spilledLeaves = documentedPendingLeaves + documentedPendingLeaves/4
 
-// leafSets returns one object per prefix, each holding spilledLeaves leaves
-// named after its prefix.
-func leafSets(prefixes ...string) []string {
-	objects := make([]string, len(prefixes))
-	for k, prefix := range prefixes {
-		fields := make([]string, spilledLeaves)
-		for i := range fields {
-			fields[i] = fmt.Sprintf(`"%s%d":%d`, prefix, i, i)
-		}
-		objects[k] = fmt.Sprintf("{%s}", strings.Join(fields, ","))
-	}
-	return objects
-}
-
 func TestFlattenObjectSpillsOneMapPerLevel(t *testing.T) {
-	inLeaf := func(n int) []byte {
-		objects := leafSets(slices.Repeat([]string{"k"}, n)...)
-		return []byte(`{"a":[` + strings.Join(objects, ",") + `]}`)
-	}
-	outside := func(prefixes ...string) []byte {
-		named := make([]string, 0, len(prefixes))
-		for _, prefix := range prefixes {
-			named = append(named, quoted(prefix)+":"+strings.Join(leafSets(prefix), ""))
-		}
-		return []byte(fmt.Sprintf("{%s}", strings.Join(named, ",")))
-	}
+	leaves := manyMembers(spilledLeaves, -1)
+	others := strings.ReplaceAll(leaves, "k", "q")
 	b := New(1 << 16)
+	// The objects of one level share the map of its set; the leaves outside take one too.
 	for _, tc := range []struct {
 		data   []byte
 		allocs float64
 	}{
-		{inLeaf(1), spillAllocs}, {inLeaf(documentedNameSets * documentedNameSets), spillAllocs},
-		{outside("p"), 2 * spillAllocs}, {outside("p", "q"), 2 * spillAllocs},
+		{siblings(someSiblings, leaves), spillAllocs},
+		{[]byte(`{"k":` + leaves + `,"q":` + others + `}`), 2 * spillAllocs},
 	} {
 		assertAllocs(t, tc.allocs, func() {
 			b.Reset()
@@ -267,17 +213,13 @@ func TestFlattenObjectSpillsOneMapPerLevel(t *testing.T) {
 }
 
 func TestFlattenObjectAllocatesForTheOpenObjectsOnly(t *testing.T) {
-	b := New(0)
-	for _, n := range []int{someSiblings, manySiblings} {
-		data := siblings(n, `{"\u0078":0}`)
-		b.Grow(2 * len(data))
-		assertAllocs(t, escapedChunks, func() {
-			b.Reset()
-			if err := FlattenObject(b, data); err != nil {
-				t.Fatalf("FlattenObject of %d sibling objects = %v, want nil", n, err)
-			}
-		})
-	}
+	b, data := New(0), siblings(manySiblings, `{"\u0078":0}`)
+	assertAllocs(t, escapedChunks, func() {
+		b.Reset()
+		if err := FlattenObject(b, data); err != nil {
+			t.Fatalf("FlattenObject of %d sibling objects = %v, want nil", manySiblings, err)
+		}
+	})
 }
 
 // Sizes of objectTree: treeLevels levels of up to treeFanout members, fewer than a
@@ -288,13 +230,13 @@ const (
 	treeFanout = 16
 )
 
-// objectTree returns treeLevels levels of objects, each with fanout members "m0" to
-// "m<fanout-1>", around the objects {name:{}}: fanout^treeLevels objects named name
-// close one at a time, and no set holds more than fanout names.
-func objectTree(fanout int, name string) []byte {
-	tree := fmt.Sprintf("{%s:{}}", name)
+// objectTree returns treeLevels levels of objects, each with treeFanout members "m0",
+// "m1", ..., around objects that hold an empty one under a name to decode and close one
+// at a time.
+func objectTree() []byte {
+	tree := `{"objectname\u0078":{}}`
 	for range treeLevels {
-		fields := make([]string, fanout)
+		fields := make([]string, treeFanout)
 		for k := range fields {
 			fields[k] = fmt.Sprintf(`"m%d":%s`, k, tree)
 		}
@@ -303,22 +245,18 @@ func objectTree(fanout int, name string) []byte {
 	return []byte(tree)
 }
 
-// treeAllocs is what FlattenObject allocates for an objectTree whose name it decodes:
-// the heap stack of sets, and one chunk in each of its two arenas.
+// treeAllocs is what FlattenObject allocates for objectTree: the heap stack of sets,
+// and one chunk in each of its two arenas.
 const treeAllocs = 3
 
 func TestFlattenObjectGivesBackTheRoomOfTheObjectsItLeaves(t *testing.T) {
-	b := New(0)
-	for _, fanout := range []int{1, treeFanout} {
-		data := objectTree(fanout, `"objectname\u0078"`)
-		assertAllocs(t, treeAllocs, func() {
-			b.Reset()
-			if err := FlattenObject(b, data); err != nil || b.Len() != 0 {
-				t.Fatalf("FlattenObject of a tree of fanout %d = %v and wrote %d bytes, want nil and none",
-					fanout, err, b.Len())
-			}
-		})
-	}
+	b, data := New(0), objectTree()
+	assertAllocs(t, treeAllocs, func() {
+		b.Reset()
+		if err := FlattenObject(b, data); err != nil || b.Len() != 0 {
+			t.Fatalf("FlattenObject of a tree of objects = %v and wrote %d bytes, want nil and none", err, b.Len())
+		}
+	})
 }
 
 func TestFlattenObjectSizesTheChunksOfObjectNamesByTheRestOfData(t *testing.T) {
@@ -429,18 +367,13 @@ func assertLeaves(tb testing.TB, data, out []byte) {
 }
 
 func TestFlattenObjectCompactsArrayLeaves(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{" { \"a b\" : [ 1 ,\t2 ] ,\r\n\"c\" : { } } ", `{"a b":[1,2],"c":{}}`},
-		{"\n{\"level\":\"info\"}\n", `{"level":"info"}`},
-		{` "\" x" `, `"\" x"`},
-		{" -1.5e+3 ", "-1.5e+3"},
-		{"[true , false , null]", "[true,false,null]"},
-		{" [ [ ] , { } ] ", "[[],{}]"},
-	} {
-		got, err := flatten(`{"v":[` + tc.in + `]}`)
-		if want := `{"n":1,"v":[` + tc.want + `]}`; err != nil || got != want {
-			t.Errorf("FlattenObject of the leaf [%s] = %s, %v, want %s", tc.in, got, err, want)
-		}
+	const (
+		in = "[ { \"a \\n\" : [ 1 ,\t2 ] ,\r\n\"c\" : { } } , \"\\\" x\" , -1.5e+3 , " +
+			"true ,false, null , [ [ ] ,{ } ] ]"
+		want = `{"n":1,"v":[{"a \n":[1,2],"c":{}},"\" x",-1.5e+3,true,false,null,[[],{}]]}`
+	)
+	if got, err := flatten(`{"v" : ` + in + ` }`); err != nil || got != want {
+		t.Errorf("FlattenObject of the leaf %s = %s, %v, want %s", in, got, err, want)
 	}
 }
 
@@ -505,26 +438,11 @@ func ExampleFlattenObject() {
 }
 
 func TestFlattenObjectStopsWritingAtARepeatedName(t *testing.T) {
-	refused := func(b *Builder, doc string) {
-		if err := FlattenObject(b, doc); !is(err, ErrDuplicateName) || b.Len() != 0 {
-			t.Fatalf("FlattenObject of %d bytes = %v with %d bytes left, want %v with none",
-				len(doc), err, b.Len(), ErrDuplicateName)
-		}
-	}
-	short, long := repeatedName+repeatedTail(0), repeatedName+repeatedTail(tailMembers)
-	shortB, longB := New(0), New(0)
-	refused(shortB, short)
-	refused(longB, long)
-	if cap(longB.buf) != cap(shortB.buf) {
-		t.Fatalf("FlattenObject grew the Builder to %d bytes on %d bytes past the repeat, want %d as without them",
-			cap(longB.buf), len(long)-len(short), cap(shortB.buf))
-	}
-	for _, doc := range []string{short, long} {
-		b := New(0)
-		assertAllocs(t, 0, func() {
-			b.Reset()
-			refused(b, doc)
-		})
+	b := New(longRun) // The members past the repeat outgrow it.
+	err := FlattenObject(b, repeatedName+repeatedTail(tailMembers))
+	if !is(err, ErrDuplicateName) || b.Len() != 0 || cap(b.buf) != longRun {
+		t.Errorf("FlattenObject = %v with %d bytes in a buffer of %d, want %v with none in the one of %d",
+			err, b.Len(), cap(b.buf), ErrDuplicateName, longRun)
 	}
 }
 

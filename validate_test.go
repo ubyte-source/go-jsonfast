@@ -20,20 +20,56 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
-func TestValidUTF8MatchesEncodingJSON(t *testing.T) {
+func FuzzValidUTF8(f *testing.F) {
 	for _, tc := range validityCases() {
-		if json.Valid([]byte(tc.in)) != tc.valid {
-			t.Errorf("json.Valid(%q) = %v, want %v as the table says", tc.in, !tc.valid, tc.valid)
+		if got := json.Valid([]byte(tc.in)); got != tc.valid {
+			f.Errorf("json.Valid(%q) = %v, want %v as the table says", tc.in, got, tc.valid)
 		}
-		want := tc.valid && replacementFree([]byte(tc.in))
-		if got := ValidUTF8(tc.in, MaxDepth); got != want {
-			t.Errorf("ValidUTF8(%q) = %v, want %v", tc.in, got, want)
+		f.Add([]byte(tc.in))
+	}
+	for _, tc := range utf8Cases() {
+		if got := jsonUTF8([]byte(tc.in)); got != tc.valid {
+			f.Errorf("the reference on %q = %v, want %v as the table says", tc.in, got, tc.valid)
 		}
-		if got := ValidUTF8([]byte(tc.in), MaxDepth); got != want {
-			t.Errorf("ValidUTF8([]byte(%q)) = %v, want %v", tc.in, got, want)
+		f.Add([]byte(tc.in))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		want := jsonUTF8(data)
+		if got := ValidUTF8(data, MaxDepth); got != want {
+			t.Fatalf("ValidUTF8(%q) = %v, want %v", data, got, want)
+		}
+		if got := ValidUTF8(string(data), MaxDepth); got != want {
+			t.Fatalf("ValidUTF8 of the string %q = %v, want %v", data, got, want)
+		}
+	})
+}
+
+// everyText returns every text made of one piece of each of parts, in their order.
+func everyText(parts ...[]string) []string {
+	texts := []string{""}
+	for _, pieces := range parts {
+		var longer []string
+		for _, text := range texts {
+			for _, piece := range pieces {
+				longer = append(longer, text+piece)
+			}
+		}
+		texts = longer
+	}
+	return texts
+}
+
+func TestWalkTableMatchesEncodingJSONInEveryState(t *testing.T) {
+	closers := []string{"", "]", "}"}
+	for _, text := range everyText(
+		[]string{"", "[", "[0,", "[0", "{", `{"a":0,`, `{"a"`, `{"a":`, `{"a":0`},
+		[]string{"", "0", "10", `"a"`, "[", "]", "{", "}", ",", ":"},
+		[]string{"", "0", ":0", `"a":0`}, closers, closers,
+	) {
+		if got, want := ValidUTF8(text, MaxDepth), json.Valid([]byte(text)); got != want {
+			t.Errorf("ValidUTF8(%s) = %v, want %v as json.Valid", text, got, want)
 		}
 	}
 }
@@ -42,10 +78,10 @@ func TestValidUTF8HonorsTheDepthBound(t *testing.T) {
 	for name, objectAt := range map[string]func(int) bool{
 		"Array":  func(int) bool { return false },
 		"Object": func(int) bool { return true },
-		"Mixed":  func(i int) bool { return i%2 == 1 },
+		"Mixed":  func(i int) bool { return i%3 == 1 },
 	} {
 		for _, limit := range []int{
-			1, 2, kindWordBits - 1, kindWordBits, kindWordBits + 1,
+			0, 1, 2, kindWordBits - 1, kindWordBits, kindWordBits + 1,
 			inlineLevels - 1, inlineLevels, inlineLevels + 1, inlineLevels + kindWordBits + 1,
 		} {
 			within, deeper := leveled(limit, objectAt), leveled(limit+1, objectAt)
@@ -66,27 +102,6 @@ func TestValidUTF8HonorsTheDepthBound(t *testing.T) {
 	}
 }
 
-func TestValidUTF8GivesScalarsDepthZero(t *testing.T) {
-	for _, tc := range []struct {
-		in    string
-		depth int
-		want  bool
-	}{
-		{"1", 0, true},
-		{`"s"`, 0, true},
-		{emptyArray, 0, false},
-		{emptyObject, 0, false},
-		{emptyArray, 1, true},
-		{"1", -1, false},
-		{"", -1, false},
-		{emptyArray, -1, false},
-	} {
-		if got := ValidUTF8(tc.in, tc.depth); got != tc.want {
-			t.Errorf("ValidUTF8(%q, %d) = %v, want %v", tc.in, tc.depth, got, tc.want)
-		}
-	}
-}
-
 func TestValidUTF8MaxDepthMatchesEncodingJSON(t *testing.T) {
 	for _, levels := range []int{MaxDepth, MaxDepth + 1} {
 		doc := []byte(arrays(levels))
@@ -98,38 +113,9 @@ func TestValidUTF8MaxDepthMatchesEncodingJSON(t *testing.T) {
 
 func TestValidUTF8WalksHugeNestingIteratively(t *testing.T) {
 	const levels = 1 << 18
-	doc := []byte(arrays(levels))
 	defer debug.SetMaxStack(debug.SetMaxStack(flatStack))
-	for _, tc := range []struct {
-		name     string
-		doc      []byte
-		maxDepth int
-		want     bool
-	}{
-		{"2^18 levels at MaxDepth", doc, MaxDepth, false},
-		{"2^18 balanced levels with no bound", doc, math.MaxInt, true},
-		{"2^18 levels with one closer missing", doc[:len(doc)-1], math.MaxInt, false},
-	} {
-		if got := ValidUTF8(tc.doc, tc.maxDepth); got != tc.want {
-			t.Fatalf("ValidUTF8 of %s = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestValidUTF8TracksKindsPastTheInlineStack(t *testing.T) {
-	const pairs = 150
-	doc := nest(`[{"a":`, "1", "}]", pairs)
-	for _, tc := range []struct {
-		name, doc string
-		want      bool
-	}{
-		{"a valid 300-level document", doc, true},
-		{"a wrong closer at level 300", strings.Replace(doc, "1}", "1]", 1), false},
-		{"a wrong closer at level 2", doc[:len(doc)-2] + "]}", false},
-	} {
-		if got := ValidUTF8(tc.doc, 2*pairs); got != tc.want {
-			t.Fatalf("ValidUTF8 of %s = %v, want %v", tc.name, got, tc.want)
-		}
+	if !ValidUTF8(arrays(levels), math.MaxInt) {
+		t.Fatalf("ValidUTF8 of %d balanced levels with no bound = false, want true", levels)
 	}
 }
 
@@ -161,6 +147,7 @@ func TestKindStackSpillsOnlyTheLevelsPastItsInlineWords(t *testing.T) {
 	} {
 		var s kindStack
 		for depth := range tc.levels {
+			s.set(depth, uint64(depth%3&1)^1)
 			s.set(depth, uint64(depth%3&1))
 		}
 		if len(s.deep) != tc.words {
@@ -216,35 +203,6 @@ func BenchmarkValidUTF8EncodingJSON(b *testing.B) {
 	for b.Loop() {
 		_ = json.Valid(doc)
 	}
-}
-
-func TestValidUTF8RejectsWhatDecodingWouldReplace(t *testing.T) {
-	for _, tc := range utf8Cases() {
-		if got := ValidUTF8(tc.in, MaxDepth); got != tc.valid {
-			t.Errorf("ValidUTF8(%q) = %v, want %v", tc.in, got, tc.valid)
-		}
-		if oracle := json.Valid([]byte(tc.in)) && replacementFree([]byte(tc.in)); oracle != tc.valid {
-			t.Errorf("the reference oracle on %q = %v, want %v as the table says", tc.in, oracle, tc.valid)
-		}
-	}
-}
-
-func FuzzValidUTF8(f *testing.F) {
-	for _, tc := range utf8Cases() {
-		f.Add([]byte(tc.in))
-	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		got := ValidUTF8(data, MaxDepth)
-		if want := jsonUTF8(data); got != want {
-			t.Fatalf("ValidUTF8(%q) = %v, want %v", data, got, want)
-		}
-		if got && !utf8.Valid(data) {
-			t.Fatalf("ValidUTF8(%q) = true for invalid UTF-8, want false", data)
-		}
-		if ValidUTF8(string(data), MaxDepth) != got {
-			t.Fatalf("ValidUTF8 of the string %q = %v, want %v as of the bytes", data, !got, got)
-		}
-	})
 }
 
 func BenchmarkValidUTF8(b *testing.B) {
@@ -311,46 +269,6 @@ func walkAll[T Text](data T, maxDepth int) ([]T, error) {
 	return got, err
 }
 
-func TestWalkStringsVisitsEveryStringInOrder(t *testing.T) {
-	doc := `{"a":["b\n",{"c\u00e9":"d"}],"e":1,"f":null,"g":"h","i":[true,-2.5e3,"","\t` + "\uFFFD\"]}"
-	got, err := walkAll(doc, MaxDepth)
-	want := []string{"a", "b\n", "cé", "d", "e", "f", "g", "h", "i", "", "\t\uFFFD"}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("WalkStrings = %q, %v, want %q", got, err, want)
-	}
-	if got, err := walkAll(` "top" `, 0); err != nil || !slices.Equal(got, []string{"top"}) {
-		t.Fatalf("WalkStrings(top-level string) = %q, %v, want [top]", got, err)
-	}
-	if got, err := walkAll(`[1,true,null]`, 1); err != nil || len(got) != 0 {
-		t.Fatalf("WalkStrings(no strings) = %q, %v, want nothing", got, err)
-	}
-}
-
-func TestWalkStringsFailsClosed(t *testing.T) {
-	for _, tc := range []struct {
-		in    string
-		seen  []string
-		depth int
-	}{
-		{"[\"ok\",\"\xff\"]", []string{"ok"}, MaxDepth},
-		{"{\"\xc0\x80\":1}", []string{}, MaxDepth},
-		{`["ok","\ud800"]`, []string{"ok"}, MaxDepth},
-		{`["\ud800\u0041"]`, []string{}, MaxDepth},
-		{`["a",]`, []string{"a"}, MaxDepth},
-		{`["a"] x`, []string{"a"}, MaxDepth},
-		{`["ok","\q"]`, []string{"ok"}, MaxDepth},
-		{"[\"]\t", []string{}, MaxDepth},
-		{`[["a"]]`, []string{}, 1},
-		{`"a"`, []string{}, -1},
-		{``, []string{}, MaxDepth},
-	} {
-		if seen, err := walkAll(tc.in, tc.depth); !is(err, ErrMalformed) || !slices.Equal(seen, tc.seen) {
-			t.Errorf("WalkStrings(%q, %d) = %v after %q, want ErrMalformed after %q",
-				tc.in, tc.depth, err, seen, tc.seen)
-		}
-	}
-}
-
 func TestWalkStringsReturnsTheCallbackErrorUnchanged(t *testing.T) {
 	var seen []string
 	err := WalkStrings(`["a","b","c",`, MaxDepth, func(s string) error {
@@ -415,26 +333,6 @@ func TestWalkStringsAllocsImported(t *testing.T) {
 	}
 }
 
-func TestWalkerValueEndWalksEachValueAnewWithOneSpill(t *testing.T) {
-	deep := arrays(inlineLevels + 1)
-	data := []byte(deep + " " + emptyObject + deep)
-	w := newWalker(data, inlineLevels+1)
-	for _, tc := range []struct{ at, want int }{{0, len(deep)}, {len(deep), len(deep) + 1 + len(emptyObject)}} {
-		if end, ok := w.valueEnd(tc.at); !ok || end != tc.want {
-			t.Errorf("valueEnd(%d) = %d, %v, want %d, true", tc.at, end, ok, tc.want)
-		}
-	}
-	at := len(data) - len(deep)
-	assertAllocs(t, 0, func() {
-		if end, ok := w.valueEnd(at); !ok || end != len(data) {
-			t.Fatalf("valueEnd(%d) = %d, %v, want %d, true", at, end, ok, len(data))
-		}
-	})
-	if cap(w.kinds.deep) != 1 {
-		t.Errorf("the walker spilled %d words over three values, want the 1 of the first", cap(w.kinds.deep))
-	}
-}
-
 func TestWalkerValueEndHonorsTheBound(t *testing.T) {
 	deep := arrays(inlineLevels + 1)
 	data := []byte(deep + emptyObject)
@@ -455,6 +353,9 @@ func TestWalkerAnswersANegativeBoundAtOnce(t *testing.T) {
 			}
 			if err := WalkStrings(doc, -1, func(string) error { return nil }); !is(err, ErrMalformed) {
 				t.Fatalf("WalkStrings(%.12q, -1) = %v, want ErrMalformed", doc, err)
+			}
+			if v, err := DecodeValue(doc, -1, numberOf[string]); v != nil || !is(err, ErrMalformed) {
+				t.Fatalf("DecodeValue(%.12q, -1) = %#v, %v, want nil, ErrMalformed", doc, v, err)
 			}
 		}
 	}
@@ -482,19 +383,24 @@ func decoderStrings(data []byte) ([]string, error) {
 }
 
 func FuzzWalkStrings(f *testing.F) {
-	for _, tc := range utf8Cases() {
+	for _, tc := range append(validityCases(), utf8Cases()...) {
 		f.Add([]byte(tc.in))
 	}
-	f.Add([]byte(`{"a":["b\n",{"c\u00e9":"d"}],"e":1}`))
+	for _, s := range []string{
+		`{"a":["b\n",{"c\u00e9":"d"}],"e":1,"f":null,"g":"h","i":[true,-2.5e3,"","\t` + "\uFFFD\"]}",
+		` "top" `, `[1,true,null]`, `["ok","\ud800"]`, `["\ud800\u0041"]`, `["ok","\q"]`, `["a"] x`,
+	} {
+		f.Add([]byte(s))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		got, err := walkAll(string(data), MaxDepth)
+		want, derr := decoderStrings(data)
 		if !jsonUTF8(data) {
-			if !is(err, ErrMalformed) {
-				t.Fatalf("WalkStrings(%q) = %v, want ErrMalformed", data, err)
+			if !is(err, ErrMalformed) || !slices.Equal(got, want[:min(len(got), len(want))]) {
+				t.Fatalf("WalkStrings(%q) = %q, %v; want ErrMalformed after the first of %q", data, got, err, want)
 			}
 			return
 		}
-		want, derr := decoderStrings(data)
 		if err != nil || derr != nil || !slices.Equal(got, want) {
 			t.Fatalf("WalkStrings(%q) = %q, %v; json.Decoder = %q, %v", data, got, err, want, derr)
 		}

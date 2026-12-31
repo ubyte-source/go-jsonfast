@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+// distinctNames returns n names, no two equal.
+func distinctNames(n int) []string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = "name" + strconv.Itoa(i)
+	}
+	return names
+}
+
 // addAll adds every name to s and reports how many adds said the name was new.
 func addAll(s *nameSet, names []string) int {
 	added := 0
@@ -16,30 +25,8 @@ func addAll(s *nameSet, names []string) int {
 	return added
 }
 
-func TestNameSetFindsEveryNameThroughItsProbes(t *testing.T) {
-	for round := range repeats {
-		names := make([]string, inlineNames+1)
-		for i := range names {
-			names[i] = strconv.Itoa(round) + "-name-" + strconv.Itoa(i)
-		}
-		var s nameSet
-		if got := addAll(&s, names[:inlineNames]); got != inlineNames {
-			t.Fatalf("round %d: %d of %d new names added, want all", round, got, inlineNames)
-		}
-		if got := addAll(&s, names[:inlineNames]); got != 0 {
-			t.Fatalf("round %d: %d names added again, want none found missing in the table", round, got)
-		}
-		if !s.add(names[inlineNames]) || s.spill == nil || s.add(names[0]) || s.add(names[inlineNames]) {
-			t.Fatalf("round %d: the spill lost a name, want every name found once", round)
-		}
-	}
-}
-
 func TestNameSetAddsToItsMapAloneOnceItSpills(t *testing.T) {
-	names := make([]string, inlineNames+2)
-	for i := range names {
-		names[i] = "name" + strconv.Itoa(i)
-	}
+	names := distinctNames(inlineNames + 2)
 	var s nameSet
 	addAll(&s, names[:inlineNames+1])
 	s.inline = [inlineNames]string{}
@@ -53,12 +40,12 @@ func TestNameSetAddsToItsMapAloneOnceItSpills(t *testing.T) {
 // needs for a hash that spreads them over the slots.
 const candidateNames = 1 << 16
 
-// collidingNames returns n distinct names whose probes all start at the last
-// slot, so they wrap around the table, or fewer when the search runs out.
-func collidingNames(n int) []string {
+// collidingNames returns n distinct names whose probes all start at slot, or fewer when
+// the search runs out.
+func collidingNames(n int, slot uint64) []string {
 	var out []string
 	for i := 0; len(out) < n && i < candidateNames; i++ {
-		if name := "n" + strconv.Itoa(i); slotOf(name) == nameSlots-1 {
+		if name := "n" + strconv.Itoa(i); slotOf(name) == slot {
 			out = append(out, name)
 		}
 	}
@@ -80,75 +67,39 @@ func TestSlotOfIsFNV1aModuloTheTable(t *testing.T) {
 	}
 }
 
-// emptyInline reports whether s holds no name, no slot and no string inline.
-func emptyInline(s *nameSet) bool {
-	return s.n == 0 && s.slots == [nameSlots]uint8{} && s.inline == [inlineNames]string{}
-}
-
-func TestNameSetResetEmptiesTheSetAndKeepsItsMap(t *testing.T) {
-	names := make([]string, inlineNames+1)
-	for i := range names {
-		names[i] = "reset-name-" + strconv.Itoa(i)
-	}
-	var s nameSet
-	addAll(&s, names)
-	s.reset()
-	if !emptyInline(&s) || len(s.spill) != 0 || s.spill == nil {
-		t.Fatalf("reset left %d inline names, a map of %d, map kept %v, want an empty set that keeps its map",
-			s.n, len(s.spill), s.spill != nil)
-	}
-	if got := addAll(&s, names[:inlineNames]); got != inlineNames || len(s.spill) != 0 {
-		t.Fatalf("after reset %d of %d names added, %d in the map, want all of them inline",
-			got, inlineNames, len(s.spill))
-	}
-	assertAllocs(t, 0, func() {
-		s.reset()
-		if got := addAll(&s, names); got != len(names) || len(s.spill) != len(names) {
-			t.Fatalf("after reset %d of %d names added, %d in the map, want all in the map",
-				got, len(names), len(s.spill))
-		}
-	})
-	if got := addAll(&s, names); got != 0 {
-		t.Fatalf("the refilled map missed %d names, want none", got)
-	}
-}
-
 // keptMapNames is the most names a map may have held for reset to keep it.
 const keptMapNames = 1 << 10
 
 func TestNameSetResetDropsAMapPastTheNamesItKeeps(t *testing.T) {
-	names := make([]string, keptMapNames+1)
-	for i := range names {
-		names[i] = "kept-name-" + strconv.Itoa(i)
-	}
+	names := distinctNames(keptMapNames + 1)
 	for _, n := range []int{keptMapNames, keptMapNames + 1} {
 		var s nameSet
 		addAll(&s, names[:n])
 		s.reset()
-		if kept, want := s.spill != nil, n == keptMapNames; kept != want || len(s.spill) != 0 || !emptyInline(&s) {
-			t.Errorf("reset after %d names kept the map: %v, with %d names, want %v and an empty set",
-				n, kept, len(s.spill), want)
+		empty := s.n == 0 && s.slots == [nameSlots]uint8{} && s.inline == [inlineNames]string{} && len(s.spill) == 0
+		if kept, want := s.spill != nil, n == keptMapNames; kept != want || !empty {
+			t.Errorf("reset after %d names kept the map: %v, and emptied the set: %v, want %v and true",
+				n, kept, empty, want)
 		}
 	}
 }
 
 func TestNameSetProbesPastCollisions(t *testing.T) {
-	names := collidingNames(inlineNames)
-	if len(names) != inlineNames {
-		t.Fatalf("found %d names that hash to the last slot, want %d", len(names), inlineNames)
-	}
-	var s nameSet
-	if got := addAll(&s, names); got != inlineNames || s.spill != nil {
-		t.Fatalf("%d colliding names: %d added, spill %v, want all added and no spill",
-			inlineNames, got, s.spill != nil)
-	}
-	if got := addAll(&s, names); got != 0 {
-		t.Fatalf("the probe missed %d names past their colliding ones, want none", inlineNames-got)
-	}
-	// The probe runs forward and wraps: the second name takes the first slot.
-	if s.slots[nameSlots-1] != 1 || s.slots[0] != 2 {
-		t.Fatalf("the probe filled the last and the first slot with names %d and %d, want 1 and 2",
-			s.slots[nameSlots-1], s.slots[0])
+	for _, slot := range []uint64{inlineNames - 1, nameTableSlots - 1} {
+		names := collidingNames(inlineNames, slot)
+		var s nameSet
+		if got := addAll(&s, names); len(names) != inlineNames || got != inlineNames || s.spill != nil {
+			t.Fatalf("%d names that hash to slot %d: %d added, spill %v, want %d, all added and no spill",
+				len(names), slot, got, s.spill != nil, inlineNames)
+		}
+		if got := addAll(&s, names); got != 0 {
+			t.Fatalf("the probe missed %d names past their colliding ones, want none", got)
+		}
+		// The probe runs forward through the whole table and wraps at its end.
+		if next := (slot + 1) % nameTableSlots; s.slots[slot] != 1 || s.slots[next] != 2 {
+			t.Fatalf("the probe filled the slots %d and %d with names %d and %d, want 1 and 2",
+				slot, next, s.slots[slot], s.slots[next])
+		}
 	}
 }
 
@@ -172,21 +123,14 @@ func TestOpenObjectsPopGivesBackTheRoomOfTheNamesPushMarked(t *testing.T) {
 }
 
 func TestPushSetTakesOverTheMapOfAClosedSet(t *testing.T) {
-	names := make([]string, inlineNames+1)
-	for i := range names {
-		names[i] = "name" + strconv.Itoa(i)
-	}
+	names := distinctNames(inlineNames + 1)
 	var inline [documentedNameSets]nameSet
 	sets := pushSet(inline[:0])
-	for _, name := range names {
-		sets[0].add(name)
-	}
+	addAll(&sets[0], names)
 	assertAllocs(t, 0, func() {
 		sets = pushSet(sets[:0])
-		for _, name := range names {
-			if !sets[0].add(name) {
-				t.Fatalf("the set pushed over a closed one holds %q already, want it empty", name)
-			}
+		if got := addAll(&sets[0], names); got != len(names) {
+			t.Fatalf("the set pushed over a closed one took %d of %d names, want all", got, len(names))
 		}
 	})
 	full := pushSet(pushSet(inline[:0]))

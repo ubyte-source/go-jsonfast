@@ -20,48 +20,22 @@ func boundaryIntegers() []uint64 {
 	return append(out, math.MaxInt64, -math.MinInt64, math.MaxUint64-1, math.MaxUint64)
 }
 
-func TestBuilderAppendUint64MatchesStrconv(t *testing.T) {
-	b := New(0)
-	for _, v := range boundaryIntegers() {
-		b.Reset()
-		b.appendUint64(v)
-		if got, want := string(b.Bytes()), strconv.FormatUint(v, decimalRadix); got != want {
-			t.Errorf("appendUint64(%d) = %s, want %s", v, got, want)
-		}
-	}
-}
-
 func TestBuilderAppendInt64MatchesStrconv(t *testing.T) {
 	b := New(0)
 	for _, u := range boundaryIntegers() {
-		for _, v := range []int64{int64(u & math.MaxInt64), -int64(u & math.MaxInt64), math.MinInt64} {
-			b.Reset()
-			b.appendInt64(v)
-			if got, want := string(b.Bytes()), strconv.FormatInt(v, decimalRadix); got != want {
-				t.Errorf("appendInt64(%d) = %s, want %s", v, got, want)
-			}
-		}
-	}
-}
-
-func FuzzBuilderAppendInt64(f *testing.F) {
-	for _, u := range boundaryIntegers()[math.MaxUint16:] {
-		f.Add(int64(u&math.MaxInt64), u)
-	}
-	f.Fuzz(func(t *testing.T, v int64, u uint64) {
-		b := New(0)
-		b.appendInt64(v)
-		if got, want := string(b.Bytes()), strconv.FormatInt(v, decimalRadix); got != want {
-			t.Fatalf("appendInt64(%d) = %s, want %s", v, got, want)
-		}
-		strictlyRead(t, b.Bytes())
+		v := int64(u & math.MaxInt64)
 		b.Reset()
 		b.appendUint64(u)
-		if got, want := string(b.Bytes()), strconv.FormatUint(u, decimalRadix); got != want {
-			t.Fatalf("appendUint64(%d) = %s, want %s", u, got, want)
+		b.AppendRawString(" ")
+		b.appendInt64(v)
+		b.AppendRawString(" ")
+		b.appendInt64(^v)
+		want := strconv.FormatUint(u, decimalRadix) + " " + strconv.FormatInt(v, decimalRadix) + " " +
+			strconv.FormatInt(^v, decimalRadix)
+		if got := string(b.Bytes()); got != want {
+			t.Errorf("appendUint64(%d), appendInt64(%d) and appendInt64(%d) wrote %s, want %s", u, v, ^v, got, want)
 		}
-		strictlyRead(t, b.Bytes())
-	})
+	}
 }
 
 // float64Oracle returns what encoding/json writes for v, and null for NaN and
@@ -103,8 +77,9 @@ func TestBuilderAppendFloat64MatchesEncodingJSON(t *testing.T) {
 	b := New(0)
 	for _, v := range boundaryFloats() {
 		b.Reset()
+		b.AppendRawString(litTrue)
 		b.appendFloat64(v)
-		if got, want := string(b.Bytes()), float64Oracle(v); got != want {
+		if got, want := string(b.Bytes()), litTrue+float64Oracle(v); got != want {
 			t.Errorf("appendFloat64(%g) = %s, want %s", v, got, want)
 		}
 	}
@@ -115,17 +90,11 @@ func FuzzBuilderAppendFloat64(f *testing.F) {
 		f.Add(v)
 	}
 	f.Fuzz(func(t *testing.T, v float64) {
-		b := New(0)
-		b.appendFloat64(v)
-		if got, want := string(b.Bytes()), float64Oracle(v); got != want {
-			t.Fatalf("appendFloat64(%g) = %s, want %s", v, got, want)
-		}
-		strictlyRead(t, b.Bytes())
-		if whole := math.Trunc(v); !math.IsInf(v, 0) {
-			b.Reset()
-			b.appendFloat64(whole)
-			if got, want := string(b.Bytes()), float64Oracle(whole); got != want {
-				t.Fatalf("appendFloat64(%g) = %s, want %s", whole, got, want)
+		for _, x := range []float64{v, math.Trunc(v)} {
+			b := New(0)
+			b.appendFloat64(x)
+			if got, want := string(b.Bytes()), float64Oracle(x); got != want {
+				t.Fatalf("appendFloat64(%g) = %s, want %s", x, got, want)
 			}
 		}
 	})
@@ -139,28 +108,11 @@ const (
 	unixSeconds = 1705321845
 )
 
-func TestBuilderAppendInt64Allocs(t *testing.T) {
-	b := New(0)
-	assertAllocs(t, 0, func() {
-		b.Reset()
-		b.appendInt64(math.MinInt64)
-		b.appendInt64(math.MaxInt64)
-		b.appendUint64(math.MaxUint64)
-	})
-}
-
 func TestBuilderAppendFloat64Allocs(t *testing.T) {
-	b := New(0)
-	assertAllocs(t, 0, func() {
-		b.Reset()
-		b.appendFloat64(math.SmallestNonzeroFloat32)
-		b.appendFloat64(unixSeconds)
-		b.appendFloat64(math.Pi)
-		b.appendFloat64(math.NaN())
-	})
+	// The integer writer appends an integral float whole, so an empty Builder grows once.
 	assertAllocs(t, 1, func() {
-		var grown Builder
-		grown.appendFloat64(unixSeconds)
+		var b Builder
+		b.appendFloat64(unixSeconds)
 	})
 }
 

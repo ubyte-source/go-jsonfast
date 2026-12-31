@@ -2,9 +2,9 @@ package jsonfast
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,35 +66,32 @@ func TestReleaseKeepsBuildersUpToTheLimit(t *testing.T) {
 }
 
 func TestAcquireAllocs(t *testing.T) {
+	msg := strings.Repeat("a", keptBuilder/4)
 	assertAllocs(t, 0, func() {
 		b := Acquire()
 		b.BeginObject()
-		b.AddStringField("msg", "test")
+		b.AddStringField("msg", msg)
 		b.EndObject()
 		Release(b)
 	})
 }
 
 func TestBuildReturnsAnExactCopy(t *testing.T) {
-	out := Build(func(b *Builder) {
-		b.BeginObject()
-		b.AddStringField("k", "v")
-		b.EndObject()
-	})
-	if string(out) != `{"k":"v"}` || !capped(out) {
-		t.Fatalf("Build = %q (cap %d), want an exact copy", out, cap(out))
+	object := func(value string) []byte {
+		return Build(func(b *Builder) {
+			b.BeginObject()
+			b.AddRawJSONField("k", Build(func(inner *Builder) { inner.AddStringElement(value) }))
+			b.EndObject()
+		})
 	}
-	again := Build(func(b *Builder) { b.AppendRawString("overwrite") })
-	if string(out) != `{"k":"v"}` || string(again) != "overwrite" {
-		t.Fatalf("a later Build changed an earlier result to %q, want %q", out, `{"k":"v"}`)
-	}
-	if empty := Build(func(*Builder) {}); empty == nil || len(empty) != 0 {
-		t.Fatalf("Build of nothing = %#v, want a non-nil empty slice", empty)
-	}
-	var err error
-	_ = Build(func(*Builder) { err = errStop })
-	if !errors.Is(err, errStop) {
-		t.Fatalf("the closure error after Build = %v, want errStop", err)
+	first, second := object("v"), object("w")
+	for _, tc := range []struct {
+		got  []byte
+		want string
+	}{{first, `{"k":"v"}`}, {second, `{"k":"w"}`}} {
+		if string(tc.got) != tc.want || !capped(tc.got) {
+			t.Errorf("Build = %q (cap %d), want an exact copy of %q", tc.got, cap(tc.got), tc.want)
+		}
 	}
 }
 
@@ -103,7 +100,9 @@ func TestBuildReleasesItsBuilder(t *testing.T) {
 	for range repeats {
 		drainBuilders()
 		var used *Builder
-		_ = Build(func(b *Builder) { used = b })
+		if !panics(func() { Build(func(b *Builder) { used = b; panic(errStop) }) }) {
+			t.Fatal("Build returned from an fn that panics, want its panic")
+		}
 		if b, ok := builderPool.Get().(*Builder); ok && b == used {
 			released = true
 		}
