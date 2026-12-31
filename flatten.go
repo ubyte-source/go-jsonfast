@@ -27,8 +27,8 @@ type flattener struct {
 	named    bool   // the innermost object outside the leaves has a name set
 }
 
-// FlattenObject writes each leaf of data, an object or a value with none, into b by its
-// key, value compacted; b must not be nil. It fails, b as it was, with ErrMalformed
+// FlattenObject writes the leaves of the object data, compacted, by key into b, not
+// nil, even one b holds; other data has none. It fails with ErrMalformed, b as it was,
 // unless ValidUTF8(data, 64), or ErrDuplicateName at a repeated member or leaf name.
 func FlattenObject[T Text](b *Builder, data T) error {
 	d := bytesOf(data)

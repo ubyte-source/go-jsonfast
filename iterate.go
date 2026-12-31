@@ -6,9 +6,9 @@ type member struct {
 	nameEnd, valueStart, valueEnd int
 }
 
-// IterateFields calls fn, which must not be nil, with the quoted key and raw value of
-// each member of the object in data, in order, and returns fn's first error; input
-// that is not one object is ErrMalformed, maybe after fn saw the earlier members.
+// IterateFields calls fn, not nil, with the quoted key and raw value of each member of
+// the object in data, in order, a repeated name too, and returns fn's first error;
+// input that is no object is ErrMalformed, maybe after fn saw the earlier members.
 func IterateFields[T Text](data T, fn func(key, value T) error) error {
 	d := bytesOf(data)
 	i, step := openContainer(d, 0, '{')
@@ -25,9 +25,9 @@ func IterateFields[T Text](data T, fn func(key, value T) error) error {
 	return step.closeErr(d, i)
 }
 
-// IterateMembers is IterateFields with each name decoded, or a view of data with no
-// escape, and ErrDuplicateName at a repeat, after fn saw the earlier members. Names
-// and values stay valid for as long as data does; fn must not write to them.
+// IterateMembers is IterateFields with each name decoded, a view of data when nothing
+// needs decoding, and ErrDuplicateName at a repeat, after fn saw the earlier members.
+// Names and values stay valid as long as data does; fn must not write to them.
 func IterateMembers[T Text](data T, fn func(name, value T) error) error {
 	d := bytesOf(data)
 	var (
@@ -224,8 +224,8 @@ func IterateArray[T Text](data T, fn func(elem T) error) error {
 	return step.closeErr(d, i)
 }
 
-// IterateStringArray calls fn, which must not be nil, with each string of the array in
-// data, decoded, or a view of data with no escape, and returns fn's first error; a
+// IterateStringArray calls fn, not nil, with each string of the array in data, decoded,
+// or a view of data when nothing needs decoding, and returns fn's first error; a
 // non-string element or other fault is ErrMalformed, maybe after fn saw earlier ones.
 func IterateStringArray[T Text](data T, fn func(s T) error) error {
 	d := bytesOf(data)

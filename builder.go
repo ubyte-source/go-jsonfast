@@ -43,9 +43,9 @@ func (b *Builder) Len() int {
 	return len(b.buf)
 }
 
-// Grow makes room for n more bytes, so they need no further allocation; it panics,
-// as slices.Grow does, if n is negative or the result is past what a byte slice can
-// hold.
+// Grow makes room for n more bytes, to count with nine digits for a fraction of a
+// second and two for a negative exponent, which the writers trim; it panics, as
+// slices.Grow does, if n is negative or the result is past what a byte slice can hold.
 func (b *Builder) Grow(n int) {
 	b.buf = slices.Grow(b.buf, n)
 }
@@ -255,12 +255,12 @@ func (b *Builder) AddRawMembers(raw []byte) {
 	b.buf = append(b.buf, members...)
 }
 
-// AppendRaw appends p as it is.
+// AppendRaw appends p as it is, with no comma, and is no item to the next writer.
 func (b *Builder) AppendRaw(p []byte) {
 	b.buf = append(b.buf, p...)
 }
 
-// AppendRawString appends s as it is.
+// AppendRawString appends s as it is, with no comma, and is no item to the next writer.
 func (b *Builder) AppendRawString(s string) {
 	b.buf = append(b.buf, s...)
 }

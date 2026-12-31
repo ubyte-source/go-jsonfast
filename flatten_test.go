@@ -428,12 +428,14 @@ func ExampleFlattenObject() {
 	b := New(0)
 	b.BeginObject()
 	b.AddStringField("device", "fw01")
+	b.BeginObjectField("event")
 	err := FlattenObject(b, `{"sd@1":{"action":"pass"},"sd@2":{"ports":[ 80, 443 ]}}`)
+	b.EndObject()
 	b.EndObject()
 	fmt.Println(string(b.Bytes()), err)
 	fmt.Println(FlattenObject(b, `{"a":{"x":1},"x":2}`), FlattenObject(b, `{"a":1,}`))
 	// Output:
-	// {"device":"fw01","action":"pass","ports":[80,443]} <nil>
+	// {"device":"fw01","event":{"action":"pass","ports":[80,443]}} <nil>
 	// jsonfast: malformed JSON: duplicate member name jsonfast: malformed JSON
 }
 

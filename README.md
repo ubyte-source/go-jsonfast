@@ -147,7 +147,7 @@ godoc.
 |----------|-------------|
 | `New(capacity int) *Builder` | A Builder with that capacity; 256 bytes below 1. |
 | `Acquire() *Builder` / `Release(*Builder)` | A pooled Builder; one whose buffer capacity passes 256 KiB is not kept. |
-| `Build(fn func(b *Builder)) []byte` | Runs fn on a pooled Builder and returns an exact, never-nil copy: one allocation. |
+| `Build(fn func(b *Builder)) []byte` | Runs fn on a pooled Builder and returns an exact, never-nil copy: one allocation while the buffer stays within the 256 KiB that the pool keeps, past which each call grows a new one. |
 | `Reset()` / `Bytes()` / `Len()` / `Grow(n)` | Buffer management; `Bytes` aliases the buffer. |
 
 ### Containers
@@ -180,7 +180,9 @@ godoc.
 Every Field writer has an Element twin and an `Add*FieldKey` twin that takes a `FieldKey`, but
 `AddRawBytesField`, whose name is already written: a `FieldKey` is that same idea, and
 `AddRawJSONElement` its element form. Keys that differ only in bytes written as U+FFFD make one
-name, which the value writers write once.
+name, which the value writers write once. They write a container once for each path that reaches it,
+so n that name one another cost up to n! writes: cut such links before the call. They count
+`MaxDepth` from v, and the containers that b has open come on top of it.
 
 `NewFieldKey(name)` builds the `FieldKey` of the `Add*FieldKey` and `Begin*FieldKey` writers, its
 name escaped once, and only it builds one; every name the Builder takes as a Go string is escaped,
@@ -194,7 +196,7 @@ wall clock it gives is outside that range, the offset writer writes the instant 
 
 | Method | Description |
 |--------|-------------|
-| `AppendRaw(p)` / `AppendRawString(s)` | Appends the bytes as they are. |
+| `AppendRaw(p)` / `AppendRawString(s)` | Appends the bytes as they are, with no comma: to the next Field or Element writer they are no item. |
 | `AppendEscaped(p)` / `AppendEscapedString(s)` | Appends with JSON escaping and no quotes; the two write the same bytes. |
 | `EscapeString(s) string` | The escaped form of s; s itself when nothing needs escaping. |
 
@@ -205,7 +207,7 @@ control bytes, and U+FFFD for each byte `utf8.DecodeRune` rejects. There is no H
 
 | Function | Description |
 |----------|-------------|
-| `IterateFields(data, fn func(key, value T) error) error` | The quoted key and raw value of each member; compare keys with `EqualString`. |
+| `IterateFields(data, fn func(key, value T) error) error` | The quoted key and raw value of each member, repeated names included; compare keys with `EqualString`. |
 | `IterateMembers(data, fn func(name, value T) error) error` | Decoded names; `ErrDuplicateName` when two names are equal after decoding. |
 | `IterateObject(data, maxDepth, fn func(name, value T) error) error` | `IterateMembers` in one pass that accepts only an object `ValidUTF8(data, maxDepth)` accepts; `ErrMalformed` wins over `ErrDuplicateName`. |
 | `IterateDocument(data, maxDepth, fn func(name, value T) error) error` | `IterateObject` that also fails with `ErrDuplicateName`, in the same pass, when an object nested in a member's value repeats a name. |
@@ -213,15 +215,17 @@ control bytes, and U+FFFD for each byte `utf8.DecodeRune` rejects. There is no H
 | `IterateStringArray(data, fn func(s T) error) error` | Decoded string elements; any other element is `ErrMalformed`. |
 | `FindMember(data, name) (T, bool)` | The first member whose decoded name equals name; stops there. |
 | `FindElement(data, index) (T, bool)` | The element at index; stops there. |
-| `FlattenObject(b, data) error` | The leaves of an object as fields of b, values compacted; with b left as it was, `ErrMalformed` unless `ValidUTF8(data, 64)`, then `ErrDuplicateName` when an object repeats a decoded name or two leaf names decode alike. |
+| `FlattenObject(b, data) error` | The leaves of an object as fields of b, values compacted; with b left as it was, `ErrMalformed` unless `ValidUTF8(data, 64)`, then `ErrDuplicateName` when an object repeats a decoded name or two leaf names decode alike. The fields that b holds are not compared: flatten untrusted data into an object of its own. Other data writes nothing, its names not compared. |
 | `TrimWS(data) T` | A view of data without the JSON whitespace at either end. |
+
 The walks but `IterateObject`, `IterateDocument` and `FlattenObject` check strings, numbers and
-literals in full, and skip a nested array or object by counting only its own opener and closer, so
-`[{]` passes. Malformed input is `ErrMalformed`, and the callback's first error comes back unchanged;
-a walk that fails may have called the callback on the items before the fault, so act on them once it
-returns nil. Views are sub-slices of the input, capacity capped, or, for decoded strings, carved from
-a buffer the call owns and never rewrites, so every view stays valid for as long as the input does; a
-callback must not write to them.
+literals in full, and skip a nested array or object by counting only its own opener and closer past
+the strings inside, which must be well formed, so `[{]` passes. Malformed input is `ErrMalformed`,
+and the callback's first error comes back unchanged; a walk that fails may have called the callback
+on the items before the fault, so act on them once it returns nil. Views are sub-slices of the
+input, capacity capped, or, for decoded strings, carved from a buffer the call owns and never
+rewrites, so every view stays valid for as long as the input does; a callback must not write to
+them.
 
 ### Cursor
 
@@ -490,16 +494,16 @@ make fuzz       # every fuzz target, FUZZTIME each (30s by default)
 | Validator depth | the caller's `maxDepth`; `MaxDepth` is 10000 | Constant stack: one bit per level, 256 levels inline and a spill that grows with the depth reached. |
 | `IterateMembers`, `IterateObject` and `IterateDocument` name set | 32 names inline | More names use one map keyed by the name views, with no copy. |
 | `Cursor.IterateMembers` names | those of `IterateMembers` | One name set and one sequence of chunks for the decoded names of the object at the cursor. |
-| `IterateDocument` nested name sets | 2 inline, one for each object open inside a member's value | Deeper objects use heap stacks that grow with the depth. Decoded nested names take chunks of their own, apart from the member names, and give their room back when their object closes, so memory follows the objects open at once, not the document. A set reuses the map of the set closed at its level, cleared, when it held at most 1024 names; a larger map is dropped. |
+| `IterateDocument` nested name sets | 2 inline, one for each object open inside a member's value | Deeper objects use heap stacks that grow with the depth, about 600 bytes a level. Decoded nested names take chunks of their own, apart from the member names, and give their room back when their object closes, so memory follows the objects open at once, not the document. A set reuses the map of the set closed at its level, cleared, when it held at most 1024 names; a larger map is dropped. |
 | Decoded strings of `IterateStringArray` and `WalkStrings` | chunks that start at the first string to decode; a new chunk takes the rest of the document up to 4 KiB, twice the last chunk or the string it must hold, whichever is most | Each string is decoded in one pass. A document of up to 4 KiB whose strings hold valid UTF-8 decodes into one chunk; a larger one allocates in proportion to the strings it decodes, plus at most 4 KiB, not to its size. |
-| `WalkTokens` name sets | 2 inline, one for each open object, 32 names each | Deeper objects use a heap stack that grows with the depth, and more names one map keyed by the name views. A set reuses the map of the set closed at its level, cleared, when it held at most 1024 names; a larger map is dropped. |
-| Decoded names of `IterateMembers`, `IterateObject`, `IterateDocument`, `FlattenObject` and `WalkTokens` | the same chunks, for the names | A large object allocates in proportion to the names it decodes, plus at most 4 KiB (8 KiB for `IterateDocument`, whose nested names take chunks of their own, and for `FlattenObject`, whose names of objects do), not to its size. `FlattenObject` keeps its leaf names for the call; the names of an object inside a leaf give their room back when it closes, and those of the objects outside the leaves when the object that holds them closes. |
+| `WalkTokens` name sets | 2 inline, one for each open object, 32 names each | Deeper objects use a heap stack that grows with the depth, about 600 bytes a level, and more names one map keyed by the name views. A set reuses the map of the set closed at its level, cleared, when it held at most 1024 names; a larger map is dropped. |
+| Decoded names of `IterateMembers`, `IterateObject`, `IterateDocument`, `FlattenObject` and `WalkTokens` | the same chunks, for the names | The chunks of a large object take room in proportion to the names they decode, plus at most 4 KiB (8 KiB for `IterateDocument`, whose nested names take chunks of their own, and for `FlattenObject`, whose names of objects do), not to its size. `FlattenObject` keeps its leaf names for the call; the names of an object inside a leaf give their room back when it closes, and those of the objects outside the leaves when the object that holds them closes. |
 | `FlattenObject` depth | 64 levels, arrays included | Bounds the one walk that checks the object and writes its leaves. |
 | `FlattenObject` leaf names | 32 names inline | More use one map keyed by the name views. |
 | `FlattenObject` object names | 2 name sets inline, 32 names each | An object takes a set and a mark of where its names start once it holds an object or more than 32 leaves, and so does every object inside a leaf; more sets use a heap stack that grows with the depth, and the marks, one per level at most, stay inline. The next set at the same level reuses the map of the set closed there, cleared, when it held at most 1024 names; a larger map is dropped, since clearing a map takes time in proportion to its capacity. |
 | `DecodeValue` open containers | 16 inline | Deeper nesting grows a heap stack, so the goroutine stack stays constant at any `maxDepth`. |
-| Decoded strings of `DecodeValue` | the same chunks, for every string of a byte slice input and the escaped ones of a string input | A byte slice input may change once the call returns. |
-| Value writers open containers | 16 frames and 32 keys inline, then heap stacks; past 16 frames, chained buckets, at least twice as many as the frames, find a container by identity | Constant goroutine stack at any depth. A container already open on its path is written as `null`, so a cycle ends where it closes, and so is one nested deeper than `MaxDepth`. |
+| Decoded strings of `DecodeValue` | the same chunks, for every string of a byte slice input and the escaped ones of a string input | A byte slice input may change once the call returns. A string that the caller keeps holds its chunk, or a string input, in memory: `strings.Clone` one that outlives the rest. |
+| Value writers open containers | 16 frames and 32 keys inline, then heap stacks; past 16 frames, chained buckets, at least twice as many as the frames, find a container by identity | Constant goroutine stack at any depth. A container already open on its path is written as `null`, so a cycle ends where it closes, and so is one nested deeper than `MaxDepth`, counted from the value written. |
 | `EscapeString` | 512 bytes of output on the stack | A longer result allocates more than once. |
 
 ## Design principles
@@ -508,7 +512,7 @@ make fuzz       # every fuzz target, FUZZTIME each (30s by default)
 2. Scanners walk the bytes and the Builder writes them, with no DOM between. `DecodeValue` is the
    one `map[string]any` decoder, for code that needs Go values, and the value writers the one
    encoder of the values it builds; encode any other Go value with `encoding/json` and splice the
-   result in with `AppendRaw` or `AddRawJSONField`.
+   result in with `AddRawJSONField` or `AddRawJSONElement`.
 3. Parity with `encoding/json` wherever both define a result: the grammar at `MaxDepth`, string
    decoding and float text.
 4. Deterministic output: keys are sorted wherever a caller may compare or cache the output.

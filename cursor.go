@@ -46,7 +46,8 @@ func (c Cursor[T]) FindElement(index int) (Cursor[T], bool) {
 }
 
 // Raw returns the value at c as it lies, a view of the document, with strings, numbers
-// and literals checked in full and an array or object by its opener and closer only.
+// and literals checked in full, and an array or object by its opener, its closer and
+// the strings inside only.
 func (c Cursor[T]) Raw() (T, bool) {
 	end, ok := skipValueAt(c.data, c.at)
 	if !ok {
