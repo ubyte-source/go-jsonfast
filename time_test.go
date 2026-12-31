@@ -1,7 +1,6 @@
 package jsonfast
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 )
@@ -54,52 +53,6 @@ func offsetField(t time.Time) string {
 func zoned(t *testing.T, s string, offset int) time.Time {
 	t.Helper()
 	return instant(t, s).In(time.FixedZone("", offset))
-}
-
-func TestBuilderAddTimeRFC3339FieldWritesUTC(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"2024-03-15T14:30:45.123456789Z", "2024-03-15T14:30:45.123456789Z"},
-		{"2024-06-15T12:30:45Z", "2024-06-15T12:30:45Z"},
-		{"2025-07-04T18:45:30.500Z", "2025-07-04T18:45:30.5Z"},
-		{"2025-07-04T18:45:30.0000001Z", "2025-07-04T18:45:30.0000001Z"},
-		{"2025-07-04T18:45:30.000000001Z", "2025-07-04T18:45:30.000000001Z"},
-		{"2024-02-29T00:00:00+02:00", "2024-02-28T22:00:00Z"},
-		{"2000-01-01T09:05:07Z", "2000-01-01T09:05:07Z"},
-		{"1970-01-01T00:00:00Z", "1970-01-01T00:00:00Z"},
-		{"1970-01-01T00:00:00.000000005Z", "1970-01-01T00:00:00.000000005Z"},
-		{"1969-12-31T23:59:59Z", "1969-12-31T23:59:59Z"},
-		{"1969-07-20T20:17:40Z", "1969-07-20T20:17:40Z"},
-		{"0001-01-01T00:00:00Z", "0001-01-01T00:00:00Z"},
-		{firstInstant, firstInstant},
-		{"0000-01-01T00:00:00.000000005Z", "0000-01-01T00:00:00.000000005Z"},
-		{"9999-12-31T23:59:59.000000005Z", "9999-12-31T23:59:59.000000005Z"},
-		{lastInstant, lastInstant},
-	} {
-		if got := timeField(instant(t, tc.in)); got != quoted(tc.want) {
-			t.Errorf("AddTimeRFC3339Field(%s) = %s, want %q", tc.in, got, tc.want)
-		}
-	}
-	if got, want := timeField(time.Time{}), `"0001-01-01T00:00:00Z"`; got != want {
-		t.Errorf("AddTimeRFC3339Field of the zero time = %s, want %s", got, want)
-	}
-}
-
-func TestBuilderAddTimeRFC3339FieldClampsToTheRange(t *testing.T) {
-	first, last := instant(t, firstInstant), instant(t, lastInstant)
-	for _, tc := range []struct {
-		in   time.Time
-		want string
-	}{
-		{first.Add(-time.Nanosecond), firstInstant},
-		{first.AddDate(-2, 0, 0), firstInstant},
-		{zoned(t, "0000-01-01T00:30:00+01:00", 0), firstInstant},
-		{last.Add(time.Nanosecond), lastInstant},
-		{last.AddDate(2, 0, 0), lastInstant},
-	} {
-		if got := timeField(tc.in); got != quoted(tc.want) {
-			t.Errorf("AddTimeRFC3339Field(%v) = %s, want %q", tc.in, got, tc.want)
-		}
-	}
 }
 
 func TestBuilderAddTimeRFC3339OffsetFieldKeepsWholeMinuteOffsets(t *testing.T) {
@@ -176,20 +129,6 @@ func TestBuilderAddTimeRFC3339FieldAllocs(t *testing.T) {
 	})
 }
 
-func TestBuilderAddTimeRFC3339ElementWritesTheFieldValue(t *testing.T) {
-	east := zoned(t, nanoInstant, meanTimeOffset)
-	b := New(0)
-	b.BeginArray()
-	b.AddTimeRFC3339Element(east)
-	b.AddTimeRFC3339OffsetElement(east)
-	b.AddTimeRFC3339Element(instant(t, lastInstant).AddDate(1, 0, 0))
-	b.EndArray()
-	want := "[" + quoted(nanoInstant) + "," + offsetField(east) + "," + quoted(lastInstant) + "]"
-	if got := string(b.Bytes()); got != want || !json.Valid(b.Bytes()) {
-		t.Fatalf("the time Element writers wrote %s, want %s", got, want)
-	}
-}
-
 // clampOracle returns in UTC the instant the UTC writer writes for in.
 func clampOracle(t *testing.T, in time.Time) time.Time {
 	t.Helper()
@@ -217,7 +156,10 @@ func offsetOracle(in time.Time, utc string, offset int) string {
 }
 
 func FuzzBuilderAppendTimeRFC3339(f *testing.F) {
-	for _, seed := range []string{firstInstant, lastInstant, "1970-01-01T00:00:00Z", nanoInstant} {
+	for _, seed := range []string{
+		"0000-01-01T00:00:00.5Z", "1970-01-01T00:00:00Z", "2000-02-29T09:05:07.000000001Z", nanoInstant,
+		"9999-12-31T23:59:59.5Z",
+	} {
 		at, err := time.Parse(time.RFC3339Nano, seed)
 		if err != nil {
 			f.Fatalf("time.Parse(%q) = %v, want nil", seed, err)
@@ -225,6 +167,7 @@ func FuzzBuilderAppendTimeRFC3339(f *testing.F) {
 		for _, offset := range []int{0, meanTimeOffset, minuteAndHalf, day, -day} {
 			f.Add(at.Unix()-1, int64(at.Nanosecond()), offset)
 			f.Add(at.Unix(), int64(at.Nanosecond()), offset)
+			f.Add(at.Unix()+1, int64(at.Nanosecond()), offset)
 		}
 	}
 	f.Fuzz(func(t *testing.T, sec, nsec int64, offset int) {

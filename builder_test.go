@@ -35,42 +35,17 @@ func TestNewGivesTheCapacityOrTheDefault(t *testing.T) {
 	}
 }
 
-func TestBuilderZeroValueIsReady(t *testing.T) {
-	var b Builder
-	b.BeginObject()
-	b.AddStringField("k", "v")
-	b.AddIntField("n", 1)
-	b.EndObject()
-	if got, want := string(b.Bytes()), `{"k":"v","n":1}`; got != want {
-		t.Fatalf("zero Builder wrote %s, want %s", got, want)
-	}
-	var bare Builder
-	bare.AddStringField("first", "no leading comma")
-	if got, want := string(bare.Bytes()), `"first":"no leading comma"`; got != want {
-		t.Fatalf("zero Builder wrote %s, want %s", got, want)
-	}
-}
-
 func TestBuilderResetEmptiesAndKeepsTheBuffer(t *testing.T) {
-	b := New(0)
-	b.BeginObject()
-	b.AddStringField("r", "s")
-	b.Reset()
-	if b.Len() != 0 || len(b.Bytes()) != 0 || cap(b.buf) != defaultBuilder || b.needSep {
-		t.Fatalf("Reset left %d bytes, capacity %d and separator %v, want 0, %d and false",
-			b.Len(), cap(b.buf), b.needSep, defaultBuilder)
-	}
-	b.AddStringField("r", "s")
-	if got, want := string(b.Bytes()), `"r":"s"`; got != want {
-		t.Fatalf("after Reset the Builder wrote %s, want %s", got, want)
-	}
-}
-
-func TestBuilderBytesAliasesTheBuffer(t *testing.T) {
-	b := New(0)
+	b := New(1 << 20)
 	b.AppendRawString(plainText)
-	if got := b.Bytes(); &got[0] != &b.buf[0] || b.Len() != len(plainText) {
-		t.Fatalf("Bytes = %q, Len = %d, want an alias of the buffer", got, b.Len())
+	held := b.Bytes()
+	for _, value := range []string{litTrue, "", litNull} {
+		b.Reset()
+		b.AddRawJSONElement([]byte(value))
+		if got := string(b.Bytes()); got != value || !strings.HasPrefix(string(held), value) {
+			t.Errorf("after Reset the Builder holds %q and its first buffer %q, want %q first in both",
+				got, held, value)
+		}
 	}
 }
 
@@ -101,178 +76,30 @@ func TestBuilderGrowMakesRoomOnce(t *testing.T) {
 	}
 }
 
-func TestBuilderOpenersFormAClosedMatrix(t *testing.T) {
-	key := NewFieldKey("fk")
-	b := New(0)
-	b.BeginArray()
-	b.BeginArrayElement()
-	b.EndArray()
-	b.BeginObjectElement()
-	b.BeginArrayField("a")
-	b.BeginArrayElement()
-	b.AddInt64Element(1)
-	b.EndArray()
-	b.BeginObjectElement()
-	b.EndObject()
-	b.EndArray()
-	b.BeginArrayFieldKey(key)
-	b.AddStringElement("x")
-	b.EndArray()
-	b.BeginObjectField("o")
-	b.BeginObjectFieldKey(key)
-	b.EndObject()
-	b.EndObject()
-	b.EndObject()
-	b.BeginArrayElement()
-	b.EndArray()
-	b.EndArray()
-	want := `[[],{"a":[[1],{}],"fk":["x"],"o":{"fk":{}}},[]]`
-	if got := string(b.Bytes()); got != want || !json.Valid(b.Bytes()) {
-		t.Fatalf("openers wrote %s, want %s", got, want)
-	}
-}
-
-func TestBuilderEndObjectAndEndArraySetTheSeparator(t *testing.T) {
-	b := New(0)
-	b.BeginObject()
-	b.BeginObjectField("empty")
-	b.EndObject()
-	b.AddIntField("after", 1)
-	b.BeginArrayField("list")
-	b.EndArray()
-	b.AddNullField("tail")
-	b.EndObject()
-	want := `{"empty":{},"after":1,"list":[],"tail":null}`
-	if got := string(b.Bytes()); got != want || !json.Valid(b.Bytes()) {
-		t.Fatalf("Builder wrote %s, want %s", got, want)
-	}
-}
-
-func TestBuilderAddFieldsWriteExactJSON(t *testing.T) {
-	for _, tc := range []struct {
-		add  func(b *Builder)
-		want string
-	}{
-		{func(b *Builder) { b.AddStringField("msg", "a\"b\\c\nd") }, `"msg":"a\"b\\c\nd"`},
-		{func(b *Builder) { b.AddStringField("a\"b\n\xff", "") }, `"a\"b\n` + "\uFFFD" + `":""`},
-		{func(b *Builder) { b.AddStringArrayField("ids", []string{"a", `c"d`}) }, `"ids":["a","c\"d"]`},
-		{func(b *Builder) { b.AddStringArrayField("none", nil) }, `"none":[]`},
-		{func(b *Builder) { b.AddRawJSONField("r", []byte(`{"x":[1]}`)) }, `"r":{"x":[1]}`},
-		{func(b *Builder) { b.AddBoolField("t", true) }, `"t":true`},
-		{func(b *Builder) { b.AddBoolField("f", false) }, `"f":false`},
-		{func(b *Builder) { b.AddNullField("n") }, `"n":null`},
-		{func(b *Builder) { b.AddIntField("i", -42) }, `"i":-42`},
-		{func(b *Builder) { b.AddIntField("i", math.MinInt) }, `"i":` + strconv.Itoa(math.MinInt)},
-		{func(b *Builder) { b.AddInt64Field("i", math.MaxInt64) }, `"i":9223372036854775807`},
-		{func(b *Builder) { b.AddUint64Field("u", math.MaxUint64) }, `"u":18446744073709551615`},
-		{func(b *Builder) { b.AddFloat64Field("f", math.SmallestNonzeroFloat64) }, `"f":5e-324`},
-		{func(b *Builder) { b.AddFloat64Field("f", math.NaN()) }, `"f":null`},
-		{func(b *Builder) { b.AddRawBytesField([]byte(`k\n`), []byte("7")) }, `"k\n":7`},
+func TestBuilderWritersWriteWhatEncodingJSONWrites(t *testing.T) {
+	east := instant(t, "2025-07-04T18:45:30.0000005+02:00")
+	for _, v := range []writerValues{
+		{i64: math.MinInt64, u64: math.MaxUint64, f64: 1e-7},
+		{str: "a\"b\\c\n\x00\x1f<&>\u2028\xff", ts: east, i64: math.MaxInt64, f64: 1 << 60},
+		{f64: math.Copysign(0, -1)}, {f64: 1234567.5}, {f64: math.SmallestNonzeroFloat64},
+		{f64: math.NaN()}, {f64: math.Inf(1)}, {f64: math.Inf(-1)},
 	} {
-		b := New(0)
-		tc.add(b)
-		if got := string(b.Bytes()); got != tc.want {
-			t.Errorf("Builder wrote %s, want %s", got, tc.want)
-		}
-		tc.add(b)
-		if got, want := string(b.Bytes()), tc.want+","+tc.want; got != want {
-			t.Errorf("a second field wrote %s, want %s", got, want)
-		}
+		checkWriters(t, "a\"\n\u2028\xff", writersOf(t, v))
 	}
 }
 
-func TestBuilderAddElementsFormatLikeFields(t *testing.T) {
+func TestBuilderBeginObjectAndBeginArrayWriteNoSeparator(t *testing.T) {
 	b := New(0)
-	b.AddStringElement("bare")
-	if got := string(b.Bytes()); got != `"bare"` {
-		t.Fatalf("a first element wrote %s, want a bare string", got)
-	}
-	b.Reset()
-	b.BeginArray()
-	b.AddStringElement("a\"\n\xff")
-	b.AddInt64Element(math.MinInt64)
-	b.AddInt64Element(0)
-	b.AddIntElement(math.MaxInt)
-	b.AddUint64Element(math.MaxUint64)
-	b.AddFloat64Element(math.MaxFloat64)
-	b.AddFloat64Element(math.SmallestNonzeroFloat64)
-	b.AddFloat64Element(math.Inf(-1))
-	b.AddBoolElement(true)
-	b.AddBoolElement(false)
-	b.AddNullElement()
-	b.AddRawJSONElement([]byte(`{"r":[1]}`))
-	b.EndArray()
-	want := `["a\"\n` + replacement + `",-9223372036854775808,0,` + strconv.Itoa(math.MaxInt) +
-		`,18446744073709551615,1.7976931348623157e+308,5e-324,null,true,false,null,{"r":[1]}]`
-	if got := string(b.Bytes()); got != want || !json.Valid(b.Bytes()) {
-		t.Fatalf("elements wrote %s, want %s", got, want)
-	}
-}
-
-func TestBuilderAddRawBytesFieldOpensAContainerUnderAnInputName(t *testing.T) {
-	b := New(0)
-	b.BeginObject()
-	b.AddRawBytesField([]byte("key"), []byte(`"value"`))
-	b.AddRawBytesField([]byte(`caf\u00e9`), nil)
-	b.BeginObject()
-	b.AddRawBytesField([]byte("n"), []byte("42"))
-	b.EndObject()
-	b.AddRawBytesField([]byte("list"), nil)
-	b.BeginArray()
-	b.AddBoolElement(true)
-	b.EndArray()
-	b.EndObject()
-	want := `{"key":"value","caf\u00e9":{"n":42},"list":[true]}`
-	if got := string(b.Bytes()); got != want {
-		t.Fatalf("Builder wrote %s, want %s", got, want)
-	}
-}
-
-func TestBuilderAddStringBytesWritersWriteTheStringOfTheBytes(t *testing.T) {
-	for _, p := range []string{"", plainText, "a\"b\\c\n\x00\x1f", cafe, "<&>\u2028\u2029", "\xff\xfe"} {
-		b := New(0)
-		b.BeginArray()
-		b.AddStringBytesElement([]byte(p))
-		b.BeginObjectElement()
-		b.AddStringBytesField(plainText, []byte(p))
+	for range 2 {
+		b.BeginObject()
 		b.EndObject()
+	}
+	for range 2 {
+		b.BeginArray()
 		b.EndArray()
-		str := stdJSON(t, string([]rune(p)))
-		want := "[" + str + `,{"` + plainText + `":` + str + "}]"
-		if got := encodingJSONForm(b.Bytes()); got != want {
-			t.Errorf("the StringBytes writers wrote %s for %q, want %s", b.Bytes(), p, want)
-		}
 	}
-}
-
-func TestBuilderAddStringArrayElementWritesOneArrayPerElement(t *testing.T) {
-	b := New(0)
-	b.BeginArray()
-	b.AddStringArrayElement([]string{"a", `b"`})
-	b.AddStringArrayElement(nil)
-	b.AddStringArrayElement([]string{})
-	b.EndArray()
-	if got, want := string(b.Bytes()), `[["a","b\""],[],[]]`; got != want {
-		t.Fatalf("AddStringArrayElement wrote %s, want %s", got, want)
-	}
-}
-
-func TestBuilderEmptyRawValueLeavesTheValueToTheNextWriter(t *testing.T) {
-	b := New(0)
-	b.BeginObject()
-	b.AddRawJSONField("a", nil)
-	b.BeginArray()
-	b.AddRawJSONElement(nil)
-	b.BeginObject()
-	b.EndObject()
-	b.AddRawJSONElement([]byte{})
-	b.AppendRawString(litTrue)
-	b.EndArray()
-	b.AddRawJSONField("b", nil)
-	b.AppendRaw([]byte(oneArray))
-	b.EndObject()
-	if got, want := string(b.Bytes()), `{"a":[{},true],"b":[1]}`; got != want {
-		t.Fatalf("empty raw values wrote %s, want %s", got, want)
+	if got, want := string(b.Bytes()), "{}{}[][]"; got != want {
+		t.Fatalf("bare openers wrote %s, want %s", got, want)
 	}
 }
 
@@ -446,42 +273,10 @@ func TestBuilderWriterFamilies(t *testing.T) {
 	}
 }
 
-func TestBuilderElementWritersMatchEncodingJSON(t *testing.T) {
-	text := []byte("a\"<\u2028\xff")
-	for _, tc := range []struct {
-		v     any
-		write func(b *Builder)
-	}{
-		{"x\n\u2029", func(b *Builder) { b.AddStringElement("x\n\u2029") }},
-		{string([]rune(string(text))), func(b *Builder) { b.AddStringBytesElement(text) }},
-		{true, func(b *Builder) { b.AddBoolElement(true) }},
-		{math.MinInt, func(b *Builder) { b.AddIntElement(math.MinInt) }},
-		{int64(math.MinInt64), func(b *Builder) { b.AddInt64Element(math.MinInt64) }},
-		{uint64(math.MaxUint64), func(b *Builder) { b.AddUint64Element(math.MaxUint64) }},
-		{math.SmallestNonzeroFloat64, func(b *Builder) { b.AddFloat64Element(math.SmallestNonzeroFloat64) }},
-		{[]string{}, func(b *Builder) { b.AddStringArrayElement(nil) }},
-		{nil, (*Builder).AddNullElement},
-	} {
-		element, value := New(0), New(0)
-		tc.write(element)
-		value.AddValueElement(tc.v, nil)
-		want := stdJSON(t, tc.v)
-		if _, isStrings := tc.v.([]string); isStrings {
-			want = emptyArray
-		}
-		if got := encodingJSONForm(element.Bytes()); got != want {
-			t.Errorf("the Element writer of %#v wrote %s, encoding/json %s", tc.v, element.Bytes(), want)
-		}
-		if _, isStrings := tc.v.([]string); !isStrings && !bytes.Equal(value.Bytes(), element.Bytes()) {
-			t.Errorf("AddValueElement(%#v) wrote %s, want %s as its Element writer writes",
-				tc.v, value.Bytes(), element.Bytes())
-		}
-	}
-}
-
 func TestBuilderAppendRawAndAppendRawStringCopyAsTheyAre(t *testing.T) {
-	b := New(0)
-	b.AppendRaw([]byte(`{"k":`))
+	b, p := New(0), []byte(`{"k":`)
+	b.AppendRaw(p)
+	clear(p)
 	b.AppendRawString(`"v\n"}`)
 	b.AppendRaw(nil)
 	if got, want := string(b.Bytes()), `{"k":"v\n"}`; got != want {
@@ -491,7 +286,7 @@ func TestBuilderAppendRawAndAppendRawStringCopyAsTheyAre(t *testing.T) {
 
 func TestBuilderAllocs(t *testing.T) {
 	b := New(0)
-	raw := []byte(`{"nested":true}`)
+	raw := []byte(fixtureObject)
 	values := []string{"id-1", "id-2", "id-3"}
 	assertAllocs(t, 0, func() {
 		b.Reset()
@@ -536,198 +331,121 @@ func TestBuilderAllocs(t *testing.T) {
 	})
 }
 
-// The texts of the fuzz steps that open a level.
-const (
-	arrayOpener  = "["
-	objectOpener = "{"
-)
-
-// fuzzStep is one item the document fuzzer writes, with the text it starts.
-type fuzzStep struct {
-	field   func(b *Builder, name string)
-	element func(b *Builder)
-	start   string
+// opens reports whether w opens an array or an object that it does not close.
+func (w writer) opens() bool {
+	return w.text == "[" || w.text == "{"
 }
 
-// builderLevel is one open container of the reference writer.
-type builderLevel struct {
+// fuzzLevel is one open container of the reference writer.
+type fuzzLevel struct {
 	items    int
 	isObject bool
 }
 
-// write adds the item s to b as a field named name in an object, and as an
-// element in an array.
-func (l *builderLevel) write(b *Builder, s fuzzStep, name string) {
+// write adds w to b as the next item of l, past a space of each raw appender, which
+// neither counts as an item nor hides one, and returns the text of it all.
+func (l *fuzzLevel) write(b *Builder, w writer) string {
+	b.AppendRaw([]byte(" "))
+	b.AppendRawString(" ")
+	b.AppendEscaped([]byte(" "))
+	b.AppendEscapedString(" ")
+	text := "    "
+	if l.items > 0 {
+		text += ","
+	}
 	if l.isObject {
-		s.field(b, name)
+		name := "k" + strconv.Itoa(l.items)
+		w.field(b, name)
+		text += quoted(name) + ":"
 	} else {
-		s.element(b)
+		w.element(b)
 	}
 	l.items++
+	return text + w.text
 }
 
-func (l *builderLevel) closer() byte {
+// end closes l in b and returns the closer.
+func (l *fuzzLevel) end(b *Builder) byte {
 	if l.isObject {
+		b.EndObject()
 		return '}'
 	}
+	b.EndArray()
 	return ']'
 }
 
-func (l *builderLevel) end(b *Builder) {
-	if l.isObject {
-		b.EndObject()
-		return
-	}
-	b.EndArray()
-}
+// The ops of the first two writers of FuzzBuilderElements, by name.
+const (
+	arrayOp  = 0
+	objectOp = 2
+)
 
-// escapedValue is the string value of the fuzz steps, one byte of it invalid
-// UTF-8.
-const escapedValue = "s\n\xff"
-
-// fuzzSteps lists the items that the fuzz byte op selects among, with values
-// derived from op.
-func fuzzSteps(op byte) []fuzzStep {
-	v, f, flag := int64(op)+math.MinInt8, math.Ldexp(float64(op), -2), op&1 == 1
-	raw, strs := []byte(`{"r":[1]}`), []string{"a", "b\n"}
-	return []fuzzStep{
-		{func(b *Builder, n string) { b.AddStringField(n, escapedValue) },
-			func(b *Builder) { b.AddStringElement(escapedValue) },
-			`"s\n` + "\uFFFD" + `"`},
-		{func(b *Builder, n string) { b.AddInt64Field(n, v) },
-			func(b *Builder) { b.AddInt64Element(v) },
-			strconv.FormatInt(v, decimalRadix)},
-		{func(b *Builder, n string) { b.AddIntField(n, int(v)) },
-			func(b *Builder) { b.AddIntElement(int(v)) },
-			strconv.FormatInt(v, decimalRadix)},
-		{func(b *Builder, n string) { b.AddUint64Field(n, uint64(op)) },
-			func(b *Builder) { b.AddUint64Element(uint64(op)) },
-			strconv.FormatUint(uint64(op), decimalRadix)},
-		{func(b *Builder, n string) { b.AddFloat64Field(n, f) },
-			func(b *Builder) { b.AddFloat64Element(f) },
-			strconv.FormatFloat(f, 'f', -1, float64Bits)},
-		{func(b *Builder, n string) { b.AddBoolField(n, flag) },
-			func(b *Builder) { b.AddBoolElement(flag) },
-			strconv.FormatBool(flag)},
-		{(*Builder).AddNullField, (*Builder).AddNullElement, litNull},
-		{func(b *Builder, n string) { b.AddRawJSONField(n, raw) },
-			func(b *Builder) { b.AddRawJSONElement(raw) },
-			string(raw)},
-		{func(b *Builder, n string) { b.AddRawBytesField([]byte(n), raw) },
-			func(b *Builder) { b.AddRawJSONElement(raw) },
-			string(raw)},
-		{func(b *Builder, n string) { b.AddRawBytesField([]byte(n), nil); b.AppendRaw(raw) },
-			func(b *Builder) { b.AddRawJSONElement(raw) },
-			string(raw)},
-		{func(b *Builder, n string) { b.AddRawBytesField([]byte(n), nil); b.AppendRawString(litTrue) },
-			func(b *Builder) { b.AddBoolElement(true) },
-			litTrue},
-		{func(b *Builder, n string) { b.AddStringArrayField(n, strs) },
-			func(b *Builder) { b.AddStringArrayElement(strs) },
-			`["a","b\n"]`},
-		{(*Builder).BeginArrayField, (*Builder).BeginArrayElement, arrayOpener},
-		{(*Builder).BeginObjectField, (*Builder).BeginObjectElement, objectOpener},
-		{func(b *Builder, n string) { b.AddRawBytesField([]byte(n), nil); b.BeginObject() },
-			(*Builder).BeginObjectElement, objectOpener},
-		{func(b *Builder, n string) { b.AddStringFieldKey(NewFieldKey(n), "z") },
-			func(b *Builder) { b.AddStringElement("z") },
-			`"z"`},
-		{func(b *Builder, n string) { b.BeginArrayFieldKey(NewFieldKey(n)) },
-			(*Builder).BeginArrayElement, arrayOpener},
-		{func(b *Builder, n string) { b.BeginObjectFieldKey(NewFieldKey(n)) },
-			(*Builder).BeginObjectElement, objectOpener},
-		{func(b *Builder, n string) { b.AddStringBytesField(n, []byte(escapedValue)) },
-			func(b *Builder) { b.AddStringBytesElement([]byte(escapedValue)) },
-			`"s\n` + "\uFFFD" + `"`},
-		{func(b *Builder, n string) { b.AddRawJSONField(n, nil); b.BeginArray() },
-			func(b *Builder) { b.AddRawJSONElement(nil); b.BeginArray() },
-			arrayOpener},
-		{func(b *Builder, n string) { b.AddRawMembers([]byte(`{"` + n + `":` + string(raw) + "}")) },
-			func(b *Builder) { b.AddRawJSONElement(raw) },
-			string(raw)},
-	}
-}
-
-// fuzzSeed returns the ops that write every step once, an opener followed by
-// the op that closes its level: as elements, and as members of an object.
-func fuzzSeed() []byte {
-	steps := fuzzSteps(0)
-	var closer, object byte
-	for _, s := range steps {
-		if s.start == objectOpener {
-			object = closer
-		}
+// addSeeds adds to f, for each of writers, the ops that write it twice in an array and
+// twice in an object, with the last two writers inside each level it opens.
+func addSeeds(f *testing.F, writers []writer) {
+	f.Helper()
+	var closer, op byte
+	for range writers {
 		closer++
 	}
-	var (
-		elements []byte
-		op       byte
-	)
-	for _, s := range steps {
-		elements = append(elements, op)
-		if s.start == arrayOpener || s.start == objectOpener {
-			elements = append(elements, closer)
+	for _, w := range writers {
+		item := []byte{op}
+		if w.opens() {
+			item = append(item, closer-2, closer-1, closer)
 		}
+		f.Add(slices.Concat([]byte{arrayOp}, item, item, []byte{closer, objectOp}, item, item, []byte{closer}))
 		op++
 	}
-	return append(append(elements, append([]byte{object}, elements...)...), closer)
 }
 
-// fuzzDocument writes one document through b and returns what a reference
-// writer that counts the items of each level writes; each op byte picks a
-// step, or one past the last step, which closes the innermost level.
-func fuzzDocument(b *Builder, ops []byte) []byte {
+// fuzzDocument writes one document through b and returns what a reference writer that
+// counts the items of each level writes: each op picks one of writers, or one past the
+// last, which closes the innermost level, as every op does halfway to MaxDepth.
+func fuzzDocument(b *Builder, writers []writer, ops []byte) []byte {
 	b.BeginArray()
-	ref := []byte{'['}
-	stack := []builderLevel{{}}
+	ref, levels := []byte("["), []fuzzLevel{{}}
 	for _, op := range ops {
-		top := &stack[len(stack)-1]
-		steps := fuzzSteps(op)
-		if int(op)%(len(steps)+1) == len(steps) {
-			if len(stack) > 1 {
-				ref = append(ref, top.closer())
-				top.end(b)
-				stack = stack[:len(stack)-1]
+		top, i := &levels[len(levels)-1], int(op)%(len(writers)+1)
+		switch {
+		case i < len(writers) && len(levels) < MaxDepth/2:
+			ref = append(ref, top.write(b, writers[i])...)
+			if writers[i].opens() {
+				levels = append(levels, fuzzLevel{isObject: writers[i].text == "{"})
 			}
-			continue
-		}
-		step := steps[int(op)%(len(steps)+1)]
-		name := "k" + strconv.Itoa(top.items)
-		if top.items > 0 {
-			ref = append(ref, ',')
-		}
-		if top.isObject {
-			ref = append(ref, `"`+name+`":`...)
-		}
-		ref = append(ref, step.start...)
-		top.write(b, step, name)
-		if step.start == arrayOpener || step.start == objectOpener {
-			stack = append(stack, builderLevel{isObject: step.start == objectOpener})
+		case len(levels) > 1:
+			ref = append(ref, top.end(b))
+			levels = levels[:len(levels)-1]
 		}
 	}
-	for i := range slices.Backward(stack) {
-		ref = append(ref, stack[i].closer())
-		stack[i].end(b)
+	for i := range slices.Backward(levels) {
+		ref = append(ref, levels[i].end(b))
 	}
 	return ref
 }
 
 func FuzzBuilderElements(f *testing.F) {
-	// Every step as an element and as a member, and deeper nesting.
-	f.Add(fuzzSeed())
-	f.Add([]byte{14, 26, 33, 16, 31, 18, 37, 200, 255, 12, 13, 17, 21})
+	array, object := openWriters()
+	empty, emptyBytes := rawWriters(nil)
+	values := writersOf(f, writerValues{str: "s\n\xff", i64: -1})
+	forms := slices.Concat([]writer{
+		array, object, empty.then("[", (*Builder).BeginArray), emptyBytes.then("{", (*Builder).BeginObject),
+	}, values)
+	writers := make([]writer, 0, 2*len(forms))
+	for _, w := range forms {
+		keyed := func(b *Builder, name string) { w.keyed(b, NewFieldKey(name)) }
+		writers = append(writers, w, writer{text: w.text, field: keyed, element: w.element})
+	}
+	addSeeds(f, writers)
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		b := New(1)
 		b.Grow(len(ops))
-		want := fuzzDocument(b, ops)
-		if got := b.Bytes(); !bytes.Equal(got, want) || b.Len() != len(want) || !json.Valid(got) {
-			t.Fatalf("ops %v: Builder wrote %s (Len %d), want %s", ops, got, b.Len(), want)
-		}
-		strictlyRead(t, b.Bytes())
-		b.Reset()
-		fuzzDocument(b, ops)
-		if !bytes.Equal(b.Bytes(), want) {
-			t.Fatalf("ops %v: Builder wrote %s after Reset, want %s", ops, b.Bytes(), want)
+		for range 2 {
+			want := fuzzDocument(b, writers, ops)
+			if got := b.Bytes(); !bytes.Equal(got, want) || b.Len() != len(want) {
+				t.Fatalf("ops %v: Builder wrote %s (Len %d), want %s", ops, got, b.Len(), want)
+			}
+			strictlyRead(t, b.Bytes())
+			b.Reset()
 		}
 	})
 }

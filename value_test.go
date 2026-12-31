@@ -11,14 +11,21 @@ import (
 	"testing"
 )
 
-// stdDecode decodes data with stdValue.
-func stdDecode(tb testing.TB, data []byte) (v any, repeated bool) {
+// stdDecode returns the value encoding/json decodes data to, or the fault DecodeValue
+// has for it: data that jsonUTF8 refuses, else a name that an object repeats.
+func stdDecode(tb testing.TB, data []byte) (any, error) {
 	tb.Helper()
+	if !jsonUTF8(data) {
+		return nil, ErrMalformed
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	v, repeated, err := stdValue(dec)
 	noError(tb, err)
-	return v, repeated
+	if repeated {
+		return nil, ErrDuplicateName
+	}
+	return v, nil
 }
 
 // decodeBoth decodes data held in a string and in a byte slice, and requires
@@ -33,74 +40,55 @@ func decodeBoth(tb testing.TB, data string, maxDepth int) (any, error) {
 	return v, err
 }
 
-func TestDecodeValueDecodesAsEncodingJSON(t *testing.T) {
-	for _, data := range []string{
-		litNull, litTrue, litFalse, "0", "-0", "1.50", "-2e-3", "1e400", "123456789012345678901234567890",
-		quotedHello, `"a\nb\u00e9\ud83d\ude00"`, `"` + cafe + `"`, emptyArray, emptyObject, twoArray,
+// checkDecodeValue holds DecodeValue on data to stdDecode.
+func checkDecodeValue(tb testing.TB, data string) {
+	tb.Helper()
+	want, wantErr := stdDecode(tb, []byte(data))
+	if got, err := decodeBoth(tb, data, MaxDepth); !is(err, wantErr) || !reflect.DeepEqual(got, want) {
+		tb.Fatalf("DecodeValue(%q) = %#v, %v; want %#v, %v", data, got, err, want, wantErr)
+	}
+}
+
+func FuzzDecodeValue(f *testing.F) {
+	for _, s := range []string{
+		litNull, litTrue, litFalse, "0", "-0", "1.50", "-2e-3", " 1e400 ", "123456789012345678901234567890",
+		quotedHello, `"a\nb\u00e9\ud83d\ude00"`, `"` + cafe + `"`, emptyArray, emptyObject, "[1,2]",
+		arrays(seedNesting),
 		" \t\r\n[ 1 , \"x\" , null , true , false , { } , [ ] ] \n",
 		`{"a":1,"b":{"c":[1,{"d":"e"}],"f":null},"g":[[],[{}]]}`,
 		`{ "k" : "v" , "caf\u00e9" : -1.5e+3 , "" : "" }`,
 		`[{"a":1},{"a":2},{"b":{"a":3}}]`, `{"a":{"a":{"a":1}}}`,
-	} {
-		want, _ := stdDecode(t, []byte(data))
-		got, err := decodeBoth(t, data, MaxDepth)
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("DecodeValue(%q) = %#v, %v; want %#v", data, got, err, want)
-		}
-	}
-}
-
-func TestDecodeValueRefusesMalformed(t *testing.T) {
-	for _, data := range []string{
 		"", blank, "{", "[1", `{"a":1}x`, "[1]]", objectTrail, arrayTrail, arrayGap, `{"a"}`,
-		"\"\xfe\"", loneHigh, `{"` + "\xc3" + `":1}`, "+1", "01", `"\x"`, "nul",
+		"\"\xfe\"", loneHigh, `{"` + "\xc3" + `":1}`, "+1", "01", `"\x"`, "nul", "[\"]\t", "{\"a\":\"}\t",
+		repeatedA, `{"z":1,"\u007a":2}`, `{"a":1,"b":2,"a":1}`, `{"n":null,"n":1}`,
+		`[1,{"x":{"b":1,"b":2}}]`, `{"k":[{"b":[],"b":{}}]}`, `[{"x":{"b":1,"b":2}}]`,
 		repeatedA + " x", `[{"a":1,"a":2},]`, `{"a":1,"a":2,"b":"\ud800"}`, `{"a":1,"a":[2}`,
-		"[\"]\t", "{\"a\":\"}\t",
 	} {
-		if v, err := decodeBoth(t, data, MaxDepth); v != nil || !is(err, ErrMalformed) {
-			t.Errorf("DecodeValue(%q) = %#v, %v; want nil, ErrMalformed", data, v, err)
-		}
+		f.Add([]byte(s))
 	}
+	f.Fuzz(func(t *testing.T, data []byte) { checkDecodeValue(t, string(data)) })
 }
 
 func TestDecodeValueHonorsTheDepthBound(t *testing.T) {
 	const depth = 3
-	if _, err := decodeBoth(t, arrays(depth), depth); err != nil {
-		t.Fatalf("DecodeValue at the bound = %v, want nil", err)
-	}
-	if v, err := decodeBoth(t, arrays(depth+1), depth); v != nil || !is(err, ErrMalformed) {
-		t.Fatalf("DecodeValue past the bound = %#v, %v; want nil, ErrMalformed", v, err)
-	}
-}
-
-func TestDecodeValueAnswersANegativeBoundAtOnce(t *testing.T) {
-	refuse := func(doc string) func() {
-		return func() {
-			if v, err := DecodeValue(doc, -1, numberOf[string]); v != nil || !is(err, ErrMalformed) {
-				t.Fatalf("DecodeValue(%.12q, -1) = %#v, %v; want nil, ErrMalformed", doc, v, err)
-			}
-		}
-	}
-	assertCost(t, refuse("1"), refuse(strings.Repeat(" ", decidedSpaces)+"1"), 1)
-}
-
-func TestDecodeValueRefusesRepeatedNames(t *testing.T) {
-	for _, data := range []string{
-		`{"k":1,"k":2}`, `{"z":1,"\u007a":2}`, `{"a":1,"b":2,"a":1}`,
-		`[1,{"x":{"b":1,"b":2}}]`, `{"k":[{"b":[],"b":{}}]}`, `[{"x":{"b":1,"b":2}}]`,
+	for _, tc := range []struct {
+		doc      string
+		maxDepth int
+		want     error
+	}{
+		{arrays(depth), depth, nil}, {arrays(depth + 1), depth, ErrMalformed},
+		{"1", 0, nil}, {emptyArray, 0, ErrMalformed},
 	} {
-		if _, repeated := stdDecode(t, []byte(data)); !repeated {
-			t.Fatalf("encoding/json finds no repeated name in the fixture %q, want one", data)
-		}
-		if v, err := decodeBoth(t, data, MaxDepth); v != nil || !is(err, ErrDuplicateName) {
-			t.Errorf("DecodeValue(%q) = %#v, %v; want nil, ErrDuplicateName", data, v, err)
+		if v, err := decodeBoth(t, tc.doc, tc.maxDepth); !is(err, tc.want) {
+			t.Errorf("DecodeValue(%s, %d) = %#v, %v; want %v", tc.doc, tc.maxDepth, v, err, tc.want)
 		}
 	}
 }
 
 func TestDecodeValueAliasesStringInput(t *testing.T) {
+	type document string
 	data := `{"plain":"text","escaped":"a\tb"}`
-	v, err := DecodeValue(data, MaxDepth, numberOf[string])
+	v, err := DecodeValue(document(data), MaxDepth, numberOf[document])
 	noError(t, err)
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -115,8 +103,8 @@ func TestDecodeValueAliasesStringInput(t *testing.T) {
 }
 
 func TestDecodeValueCopiesByteInput(t *testing.T) {
-	data := []byte(`["plain",{"name":"a\tb"}]`)
-	v, err := DecodeValue(data, MaxDepth, numberOf[[]byte])
+	data := json.RawMessage(`["plain",{"name":"a\tb"}]`)
+	v, err := DecodeValue(data, MaxDepth, numberOf[json.RawMessage])
 	noError(t, err)
 	for i := range data {
 		data[i] = 'x'
@@ -168,45 +156,18 @@ func TestDecodeValueKeepsTheGoroutineStackFlat(t *testing.T) {
 }
 
 func TestDecodeValueHandsEachNumberItsRawText(t *testing.T) {
-	var seen []string
-	number := func(raw string) any {
-		seen = append(seen, raw)
-		return "#" + raw
+	calls := 0
+	number := func(raw []byte) any {
+		calls++
+		return fmt.Sprintf("%d: %s", calls, append(raw, '#'))
 	}
-	v, err := DecodeValue(`{"n": [ -0 , 1.50e+2,7]}`, MaxDepth, number)
-	noError(t, err)
-	want := map[string]any{"n": []any{"#-0", "#1.50e+2", "#7"}}
-	if !reflect.DeepEqual(v, want) || fmt.Sprint(seen) != "[-0 1.50e+2 7]" {
-		t.Fatalf("DecodeValue = %#v with raw texts %q, want %#v with [-0 1.50e+2 7]", v, seen, want)
+	v, err := DecodeValue([]byte(`{"n":[ -0 , 1.50e+2,7]}`), MaxDepth, number)
+	want := map[string]any{"n": []any{"1: -0#", "2: 1.50e+2#", "3: 7#"}}
+	if err != nil || !reflect.DeepEqual(v, want) {
+		t.Fatalf("DecodeValue with a number that counts and appends # = %#v, %v, want %#v", v, err, want)
 	}
-}
-
-func FuzzDecodeValue(f *testing.F) {
-	for _, s := range []string{
-		`{"a":[1,{"b":null}],"c":"\u00e9"}`, `{"y":1,"\u0079":2}`, `[{"x":1},{"x":2}]`,
-		"\"\xfe\"", loneHigh, arrays(seedNesting), " 1e400 ",
-	} {
-		f.Add([]byte(s))
-	}
-	f.Fuzz(checkDecodeValue)
-}
-
-// checkDecodeValue holds DecodeValue to encoding/json on data: malformed
-// unless ValidUTF8, a repeated name refused, else the same values.
-func checkDecodeValue(t *testing.T, data []byte) {
-	got, err := DecodeValue(data, MaxDepth, numberOf[[]byte])
-	if !jsonUTF8(data) {
-		if got != nil || !is(err, ErrMalformed) {
-			t.Fatalf("DecodeValue(%q) = %#v, %v; want nil, ErrMalformed", data, got, err)
-		}
-		return
-	}
-	want, repeated := stdDecode(t, data)
-	if repeated && (got != nil || !is(err, ErrDuplicateName)) {
-		t.Fatalf("DecodeValue(%q) = %#v, %v; want nil, ErrDuplicateName", data, got, err)
-	}
-	if !repeated && (err != nil || !reflect.DeepEqual(got, want)) {
-		t.Fatalf("DecodeValue(%q) = %#v, %v; want %#v", data, got, err, want)
+	if _, err = DecodeValue([]byte(`[4,5,`), MaxDepth, number); !is(err, ErrMalformed) || calls != 5 {
+		t.Fatalf("DecodeValue of [4,5, = %v after %d calls, want ErrMalformed after 5 in the one walk", err, calls)
 	}
 }
 
@@ -250,14 +211,7 @@ func TestDecodeValueAllocs(t *testing.T) {
 
 func BenchmarkDecodeValue(b *testing.B) {
 	data, raw := valueDocument, []byte(valueDocument)
-	want, _ := stdDecode(b, raw)
-	fromString, stringErr := DecodeValue(data, MaxDepth, numberOf[string])
-	fromBytes, bytesErr := DecodeValue(raw, MaxDepth, numberOf[[]byte])
-	same := reflect.DeepEqual(fromString, want) && reflect.DeepEqual(fromBytes, want)
-	if stringErr != nil || bytesErr != nil || !same {
-		b.Fatalf("DecodeValue(%s) = %#v, %v, and %#v, %v from bytes; want %#v", data, fromString, stringErr,
-			fromBytes, bytesErr, want)
-	}
+	checkDecodeValue(b, data)
 	b.Run("String", func(b *testing.B) {
 		b.ReportAllocs()
 		b.SetBytes(int64(len(data)))
@@ -282,29 +236,6 @@ func ExampleDecodeValue() {
 	v, err := DecodeValue(`{"id":7,"tags":["a","b"]}`, MaxDepth, func(raw string) any { return json.Number(raw) })
 	fmt.Println(v, err)
 	// Output: map[id:7 tags:[a b]] <nil>
-}
-
-func TestDecodeValueSeesTheNumbersBeforeAFault(t *testing.T) {
-	for _, tc := range []struct {
-		doc, seen string
-		want      error
-	}{
-		{"[1,2,\"\xff\"]", "1 2", ErrMalformed},
-		{`[1,2,3] x`, "1 2 3", ErrMalformed},
-		{`[1,2,3`, "1 2 3", ErrMalformed},
-		{`{"a":1,"a":2}`, "1", ErrDuplicateName},
-		{`{"a":1,"a":2,"b":3} x`, "1", ErrMalformed},
-	} {
-		var seen []string
-		_, err := DecodeValue(tc.doc, MaxDepth, func(raw string) any {
-			seen = append(seen, raw)
-			return json.Number(raw)
-		})
-		if got := strings.Join(seen, " "); !is(err, tc.want) || got != tc.seen {
-			t.Errorf("DecodeValue(%q) = %v after numbers %q, want %v after %q "+
-				"(godoc: number may see numbers before a fault)", tc.doc, err, got, tc.want, tc.seen)
-		}
-	}
 }
 
 // repeatAllocs is what DecodeValue allocates on repeatedName closed at once; the

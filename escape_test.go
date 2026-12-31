@@ -34,6 +34,7 @@ func escapeCases() []struct{ in, want string } {
 		{"\xed\xa0\x80", "\uFFFD\uFFFD\uFFFD"},
 		{"\xf4\x90\x80\x80", "\uFFFD\uFFFD\uFFFD\uFFFD"},
 		{"ok\xffmixed\xc2", "ok\uFFFDmixed\uFFFD"},
+		{cafe + "\xff", cafe + "\uFFFD"},
 		{long + "\n" + long, long + `\n` + long},
 		{"1234567\n", `1234567\n`},
 		{"12345678\x01", `12345678\u0001`},
@@ -52,32 +53,6 @@ func TestBuilderAppendEscapedEscapesEveryByteClass(t *testing.T) {
 		if got := EscapeString(tc.in); got != tc.want {
 			t.Errorf("EscapeString(%q) = %q, want %q", tc.in, got, tc.want)
 		}
-	}
-}
-
-func TestBuilderAppendEscapedStringDecodesBackOnEveryByte(t *testing.T) {
-	for n := range math.MaxUint8 + 1 {
-		in := string([]byte{'a', byte(n), 'b'})
-		b := New(1)
-		b.buf = append(b.buf, '"')
-		b.AppendEscapedString(in)
-		b.buf = append(b.buf, '"')
-		var got string
-		if err := json.Unmarshal(b.Bytes(), &got); err != nil || got != strings.ToValidUTF8(in, "\uFFFD") {
-			t.Errorf("escaping %q wrote %s, which decodes to %q, %v, want %q", in, b.Bytes(), got, err,
-				strings.ToValidUTF8(in, "\uFFFD"))
-		}
-	}
-}
-
-func TestEscapeStringReturnsCleanInputItself(t *testing.T) {
-	for _, s := range []string{"hello-world-no-special-chars-here", cafe, "日本語 🚀 /<>&'", "\u2028"} {
-		if got := EscapeString(s); !aliases(got, s, 0) {
-			t.Errorf("EscapeString(%q) copied a string that needs no escaping, want the string itself", s)
-		}
-	}
-	if got := EscapeString(""); got != "" {
-		t.Fatalf("EscapeString(\"\") = %q, want \"\"", got)
 	}
 }
 
@@ -149,6 +124,9 @@ func FuzzEscapeString(f *testing.F) {
 func FuzzBuilderAppendEscaped(f *testing.F) {
 	for _, tc := range escapeCases() {
 		f.Add([]byte(tc.in))
+	}
+	for c := range math.MaxUint8 + 1 {
+		f.Add([]byte{'a', byte(c), 'b'})
 	}
 	f.Fuzz(func(t *testing.T, p []byte) {
 		b := New(1)

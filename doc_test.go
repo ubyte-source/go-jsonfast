@@ -23,7 +23,6 @@ const (
 	emptyObject     = "{}"
 	emptyArray      = "[]"
 	oneArray        = "[1]"
-	twoArray        = "[1,2]"
 	arrayGap        = "[1 2]"
 	arrayTrail      = "[1,]"
 	objectA1        = `{"a":1}`
@@ -1103,3 +1102,145 @@ const escapedRepeat = `{"a":1,"\u0061":2}`
 // fixtureObject is a small log record for the scan benchmarks.
 const fixtureObject = `{"facility":23,"severity":3,"hostname":"FW01","app_name":"utm",` +
 	`"source":"10.0.0.1","message":"test"}`
+
+// writerValues are the values that writersOf writes.
+type writerValues struct {
+	str string
+	ts  time.Time
+	i64 int64
+	u64 uint64
+	f64 float64
+}
+
+// writer is the text of one value and the writers of its kind: under a name, under a
+// FieldKey and as an element.
+type writer struct {
+	text    string
+	field   func(b *Builder, name string)
+	keyed   func(b *Builder, k FieldKey)
+	element func(b *Builder)
+}
+
+// formsOf returns the writer that hands v to the three writers of its kind.
+func formsOf[V any](text string, v V,
+	field func(b *Builder, name string, v V), keyed func(b *Builder, k FieldKey, v V), element func(b *Builder, v V),
+) writer {
+	return writer{
+		text:    text,
+		field:   func(b *Builder, name string) { field(b, name, v) },
+		keyed:   func(b *Builder, k FieldKey) { keyed(b, k, v) },
+		element: func(b *Builder) { element(b, v) },
+	}
+}
+
+// valueForms is formsOf for the value writers, which hand a type of no kind of theirs
+// to fmt.Sprint.
+func valueForms(text string, v any) writer {
+	sprint := func(other any) (string, bool) { return fmt.Sprint(other), true }
+	return formsOf(text, v,
+		func(b *Builder, name string, v any) { b.AddValueField(name, v, sprint) },
+		func(b *Builder, k FieldKey, v any) { b.AddValueFieldKey(k, v, sprint) },
+		func(b *Builder, v any) { b.AddValueElement(v, sprint) })
+}
+
+// then returns w followed by next, which writes text.
+func (w writer) then(text string, next func(b *Builder)) writer {
+	return writer{
+		text:    w.text + text,
+		field:   func(b *Builder, name string) { w.field(b, name); next(b) },
+		keyed:   func(b *Builder, k FieldKey) { w.keyed(b, k); next(b) },
+		element: func(b *Builder) { w.element(b); next(b) },
+	}
+}
+
+// openWriters returns the writers that open an array and an object.
+func openWriters() (array, object writer) {
+	return writer{"[", (*Builder).BeginArrayField, (*Builder).BeginArrayFieldKey, (*Builder).BeginArrayElement},
+		writer{"{", (*Builder).BeginObjectField, (*Builder).BeginObjectFieldKey, (*Builder).BeginObjectElement}
+}
+
+// rawWriters returns the writers of raw as it is; the second takes the name as it is
+// too, the body of a string.
+func rawWriters(raw []byte) (escaped, asItIs writer) {
+	escaped = formsOf(string(raw), raw,
+		(*Builder).AddRawJSONField, (*Builder).AddRawJSONFieldKey, (*Builder).AddRawJSONElement)
+	asItIs = escaped
+	asItIs.field = func(b *Builder, name string) { b.AddRawBytesField([]byte(EscapeString(name)), raw) }
+	return escaped, asItIs
+}
+
+// writersOf returns the writers of every kind with the values of v, an empty string as
+// nil bytes too, each with the text encoding/json gives its value, or null for a float
+// that has none.
+func writersOf(tb testing.TB, v writerValues) []writer {
+	tb.Helper()
+	text := func(value any) string { return stdJSON(tb, value) }
+	str, flag, float := string([]rune(v.str)), v.i64 < 0, litNull
+	array, object := openWriters()
+	rawJSON, rawBytes := rawWriters([]byte(` ["a"]`))
+	empty, emptyBytes := rawWriters(nil)
+	if !math.IsNaN(v.f64) && !math.IsInf(v.f64, 0) {
+		float = text(v.f64)
+	}
+	return []writer{
+		formsOf(text(str), v.str, (*Builder).AddStringField, (*Builder).AddStringFieldKey, (*Builder).AddStringElement),
+		formsOf(text(str), append([]byte(nil), v.str...),
+			(*Builder).AddStringBytesField, (*Builder).AddStringBytesFieldKey, (*Builder).AddStringBytesElement),
+		formsOf(text([]string{str, "", str}), []string{v.str, "", v.str},
+			(*Builder).AddStringArrayField, (*Builder).AddStringArrayFieldKey, (*Builder).AddStringArrayElement),
+		formsOf(emptyArray, nil,
+			(*Builder).AddStringArrayField, (*Builder).AddStringArrayFieldKey, (*Builder).AddStringArrayElement),
+		formsOf(text(int(v.i64)), int(v.i64),
+			(*Builder).AddIntField, (*Builder).AddIntFieldKey, (*Builder).AddIntElement),
+		formsOf(text(v.i64), v.i64, (*Builder).AddInt64Field, (*Builder).AddInt64FieldKey, (*Builder).AddInt64Element),
+		formsOf(text(v.u64), v.u64,
+			(*Builder).AddUint64Field, (*Builder).AddUint64FieldKey, (*Builder).AddUint64Element),
+		formsOf(float, v.f64, (*Builder).AddFloat64Field, (*Builder).AddFloat64FieldKey, (*Builder).AddFloat64Element),
+		formsOf(text(flag), flag, (*Builder).AddBoolField, (*Builder).AddBoolFieldKey, (*Builder).AddBoolElement),
+		{litNull, (*Builder).AddNullField, (*Builder).AddNullFieldKey, (*Builder).AddNullElement},
+		rawJSON, rawBytes,
+		formsOf(quoted(v.ts.UTC().Format(time.RFC3339Nano)), v.ts,
+			(*Builder).AddTimeRFC3339Field, (*Builder).AddTimeRFC3339FieldKey, (*Builder).AddTimeRFC3339Element),
+		formsOf(quoted(v.ts.Format(time.RFC3339Nano)), v.ts, (*Builder).AddTimeRFC3339OffsetField,
+			(*Builder).AddTimeRFC3339OffsetFieldKey, (*Builder).AddTimeRFC3339OffsetElement),
+		valueForms(text(str), v.str), valueForms(text(flag), flag), valueForms(text(int(v.i64)), int(v.i64)),
+		valueForms(text(v.i64), v.i64), valueForms(text(v.u64), v.u64), valueForms(float, v.f64),
+		valueForms(litNull, nil),
+		valueForms(text(map[string]any{str: []any{str, 1}}), map[string]any{v.str: []any{v.str, int8(1)}}),
+		array.then("]", (*Builder).EndArray), object.then("}", (*Builder).EndObject),
+		empty.then(quotedHello, func(b *Builder) { b.AppendRaw([]byte(quotedHello)) }),
+		emptyBytes.then(quotedHello, func(b *Builder) { b.AppendRawString(quotedHello) }),
+	}
+}
+
+// checkWriters fails t unless each of writers writes its text twice in a zero Builder,
+// with a comma between, as a field named name, under the key of name and as an
+// element, and the strict readers accept an object of it.
+func checkWriters(t *testing.T, name string, writers []writer) {
+	t.Helper()
+	key, prefix := NewFieldKey(name), stdJSON(t, string([]rune(name)))+":"
+	for _, w := range writers {
+		var named, keyed, elements Builder
+		for range 2 {
+			w.field(&named, name)
+			w.keyed(&keyed, key)
+			w.element(&elements)
+		}
+		for _, form := range []struct {
+			b    *Builder
+			item string
+		}{{&named, prefix + w.text}, {&keyed, prefix + w.text}, {&elements, w.text}} {
+			if got, want := encodingJSONForm(form.b.Bytes()), form.item+","+form.item; got != want {
+				t.Errorf("a writer of %s wrote %s, want %s", w.text, got, want)
+			}
+		}
+		strictlyRead(t, Build(func(b *Builder) { b.BeginObject(); w.keyed(b, key); b.EndObject() }))
+	}
+}
+
+// TestMain runs the tests in a zone west of UTC, so a time read in the local zone where
+// UTC is due shows in every test.
+func TestMain(m *testing.M) {
+	time.Local = time.FixedZone("", -int(time.Hour/time.Second))
+	m.Run()
+}

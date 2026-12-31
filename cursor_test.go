@@ -46,10 +46,17 @@ type sawItems struct {
 	err         error
 }
 
+// cursorIn returns the Cursor at doc as the value of an open object's member, or the
+// zero Cursor when doc is blank.
+func cursorIn(doc string) Cursor[string] {
+	c, _ := CursorOf(openMember + doc).FindMember("a")
+	return c
+}
+
 // cursorArray runs IterateArray of the Cursor at doc.
 func cursorArray(doc string) sawItems {
 	var s sawItems
-	s.err = CursorOf(doc).IterateArray(func(elem Cursor[string]) error {
+	s.err = cursorIn(doc).IterateArray(func(elem Cursor[string]) error {
 		s.raws = append(s.raws, rawOf(elem))
 		return nil
 	})
@@ -59,316 +66,68 @@ func cursorArray(doc string) sawItems {
 // cursorMembers runs IterateMembers of the Cursor at doc.
 func cursorMembers(doc string) sawItems {
 	var s sawItems
-	s.err = CursorOf(doc).IterateMembers(func(name string, value Cursor[string]) error {
+	s.err = cursorIn(doc).IterateMembers(func(name string, value Cursor[string]) error {
 		s.names, s.raws = append(s.names, name), append(s.raws, rawOf(value))
 		return nil
 	})
 	return s
 }
 
-func TestCursorOfStartsAtTheValuePastWhitespace(t *testing.T) {
-	for _, doc := range []string{objectA1, " \t\r\n" + objectA1, " " + objectA1 + trailer} {
-		c := CursorOf(doc)
-		if got, ok := c.Raw(); got != objectA1 || !ok || c.Kind() != KindObject {
-			t.Errorf("CursorOf(%q) Raw, Kind = %q, %v, %v, want %q, true, KindObject", doc, got, ok,
-				c.Kind(), objectA1)
-		}
-	}
-}
-
-// noValueCursors returns the zero Cursor and Cursors at blank documents.
-func noValueCursors() []Cursor[string] {
-	return []Cursor[string]{{}, CursorOf(""), CursorOf(blank)}
-}
-
-func TestCursorHoldingNoValueIteratesNothing(t *testing.T) {
-	for _, c := range noValueCursors() {
-		calls := 0
-		arrayErr := c.IterateArray(func(Cursor[string]) error { calls++; return nil })
-		membersErr := c.IterateMembers(func(string, Cursor[string]) error { calls++; return nil })
-		if !is(arrayErr, ErrMalformed) || !is(membersErr, ErrMalformed) || calls != 0 {
-			t.Errorf("%+v IterateArray, IterateMembers = %v, %v after %d calls, want ErrMalformed twice "+
-				"after 0", c, arrayErr, membersErr, calls)
-		}
-	}
-}
-
-func TestCursorHoldingNoValueReadsNothing(t *testing.T) {
-	for _, c := range noValueCursors() {
-		m, mOK := c.FindMember("")
-		e, eOK := c.FindElement(0)
-		if mOK || eOK || !zeroCursor(m) || !zeroCursor(e) {
-			t.Errorf("%+v FindMember, FindElement = %+v, %v, %+v, %v, want the zero Cursor and false twice",
-				c, m, mOK, e, eOK)
-		}
-		if got, ok := c.Raw(); got != "" || ok || c.Kind() != KindInvalid {
-			t.Errorf("%+v Raw, Kind = %q, %v, %v, want \"\", false, KindInvalid", c, got, ok, c.Kind())
-		}
-	}
-}
-
-func TestCursorKindReadsOnlyTheFirstByte(t *testing.T) {
-	for doc, want := range map[string]Kind{
-		openMember: KindObject, cutArray: KindArray, `"x`: KindString, `n`: KindNull, `tx`: KindBool,
-		`fx`: KindBool, `-x`: KindNumber, `9x`: KindNumber, `x`: KindInvalid, `}`: KindInvalid,
-	} {
-		if got := CursorOf(" " + doc).Kind(); got != want {
-			t.Errorf("CursorOf(%q).Kind() = %v, want %v", " "+doc, got, want)
-		}
-	}
-}
-
-func TestCursorFindMemberDescendsIntoNestedValues(t *testing.T) {
-	doc := `{"skip":{"x":"}"},"result":{"content":[{"text":"a\nb"}],"isError":false}}`
-	result, _ := CursorOf(doc).FindMember("result")
-	content, _ := result.FindMember("content")
-	if got, want := rawOf(content), `[{"text":"a\nb"}]`; got != want {
-		t.Fatalf("FindMember(result).FindMember(content) reads %q, want %q", got, want)
-	}
-	first, _ := content.FindElement(0)
-	text, ok := first.FindMember("text")
-	if got := rawOf(text); got != `"a\nb"` || !ok || text.Kind() != KindString {
-		t.Errorf("FindElement(0).FindMember(text) reads %q, %v, %v, want %q, true, KindString", got, ok,
-			text.Kind(), `"a\nb"`)
-	}
-}
-
-func TestCursorFindMemberTakesTheFirstOfRepeatedNames(t *testing.T) {
-	if m, ok := CursorOf(repeatedA).FindMember("a"); rawOf(m) != "1" || !ok {
-		t.Errorf("CursorOf(%q).FindMember(a) reads %q, %v, want 1, true", repeatedA, rawOf(m), ok)
-	}
-}
-
-func TestCursorFindMemberMatchesTheDecodedName(t *testing.T) {
-	doc := "{\"caf\\u00e9\":1,\"b\\\"\":2,\"\xff\":3}"
-	for name, want := range map[string]string{cafe: "1", `b"`: "2", replacement: "3", "\xff": unread} {
-		if m, ok := CursorOf(doc).FindMember(name); rawOf(m) != want || ok != (want != unread) {
-			t.Errorf("CursorOf(%q).FindMember(%q) reads %q, %v, want %q", doc, name, rawOf(m), ok, want)
-		}
-	}
-}
-
-func TestCursorFindMemberReadsNothingPastTheMatch(t *testing.T) {
-	for _, doc := range []string{`{"a":{"b":2},"c":`, `{"a":{"b":2,`, `{"a":{"b":2}} x`, `{"a":{"b":2 x`} {
-		a, _ := CursorOf(doc).FindMember("a")
-		if b, ok := a.FindMember("b"); rawOf(b) != "2" || !ok {
-			t.Errorf("CursorOf(%q).FindMember(a).FindMember(b) reads %q, %v, want 2, true", doc, rawOf(b), ok)
-		}
-	}
-	for _, doc := range []string{`{"a":"x`, `{"a":tru`, `{"a":[`, `{"a":}`} {
-		if m, ok := CursorOf(doc).FindMember("a"); rawOf(m) != unread || !ok {
-			t.Errorf("CursorOf(%q).FindMember(a) reads %q, %v, want a Cursor whose Raw fails, true", doc,
-				rawOf(m), ok)
-		}
-	}
-}
-
-func TestCursorFindMemberLeavesTheValueItFindsUnread(t *testing.T) {
-	find := func(doc string) func() {
-		return func() {
-			if m, ok := CursorOf(doc).FindMember("a"); m.Kind() != KindString || !ok {
-				t.Fatalf("CursorOf(%.12q).FindMember(a) = %v, %v, want KindString, true", doc, m.Kind(), ok)
-			}
-		}
-	}
-	assertCost(t, find(`{"a":"x"}`), find(`{"a":"`+strings.Repeat("x", decidedSpaces)+`"}`), 1)
-}
-
-func TestCursorFindMemberRefusesAFaultBeforeTheMatch(t *testing.T) {
-	docs := []string{"", emptyArray, `"a"`, `{`, `{"x":}`, `{"x" 1,"a":1}`, `{"x":1 "a":1}`, `{"x":1}`,
-		`{x:1,"a":1}`, `{"x":[1,"a":1}`, emptyObject, `{"x":1,}`, "{\"x\n\":1,\"a\":1}", openMember, `{"a": `}
-	for _, doc := range docs {
-		if m, ok := CursorOf(doc).FindMember("a"); ok || !zeroCursor(m) {
-			t.Errorf("CursorOf(%q).FindMember(a) = %+v, %v, want the zero Cursor, false", doc, m, ok)
-		}
-	}
-}
-
-func TestCursorFindElementReturnsTheElementAtIndex(t *testing.T) {
-	elements := []string{"10", `"b"`, `{"c":[1]}`}
-	doc := " [ " + strings.Join(elements, " , ") + " ] x"
-	for i, want := range elements {
-		if e, ok := CursorOf(doc).FindElement(i); rawOf(e) != want || !ok {
-			t.Errorf("CursorOf(%q).FindElement(%d) reads %q, %v, want %q, true", doc, i, rawOf(e), ok, want)
-		}
-	}
-	for _, index := range []int{len(elements), -1} {
-		if e, ok := CursorOf(doc).FindElement(index); ok || !zeroCursor(e) {
-			t.Errorf("CursorOf(%q).FindElement(%d) = %+v, %v, want the zero Cursor, false", doc, index, e, ok)
-		}
-	}
-	if e, ok := CursorOf(`[1,[`).FindElement(1); rawOf(e) != unread || !ok || e.Kind() != KindArray {
-		t.Errorf("CursorOf([1,[).FindElement(1) reads %q, %v, %v, want a Cursor at the opener, true", rawOf(e),
-			ok, e.Kind())
-	}
-}
-
-func TestCursorFindElementRefusesAFaultBeforeTheIndex(t *testing.T) {
-	for _, doc := range []string{arrayGap, `[:1]`, `{"1":1}`, cutArray, `[1, `, unclosedArray, `[x,1]`} {
-		if e, ok := CursorOf(doc).FindElement(1); ok || !zeroCursor(e) {
-			t.Errorf("CursorOf(%q).FindElement(1) = %+v, %v, want the zero Cursor, false", doc, e, ok)
-		}
-	}
-}
-
-func TestCursorFindElementAnswersANegativeIndexAtOnce(t *testing.T) {
-	refuse := func(doc string) func() {
-		return func() {
-			if _, ok := CursorOf(doc).FindElement(-1); ok {
-				t.Fatalf("CursorOf(%.12q).FindElement(-1) ok = true, want false", doc)
-			}
-		}
-	}
-	assertCost(t, refuse(oneArray), refuse("[1"+strings.Repeat(" ", decidedSpaces)+"]"), 1)
-}
-
-func TestCursorRawChecksScalarsAndCountsBrackets(t *testing.T) {
-	for doc, want := range map[string]string{
-		bracketsOnly: bracketsOnly, `1 x`: "1", `"a\"b"]`: `"a\"b"`, `[1 2] ,`: arrayGap, `null}`: litNull,
-		unclosedArray: unread, `"cut`: unread, `fals`: unread, `-`: unread, cutMember: unread,
-		`"\x"`: unread, `x`: unread,
-	} {
-		if got := rawOf(CursorOf(doc)); got != want {
-			t.Errorf("CursorOf(%q).Raw() reads %q, want %q", doc, got, want)
-		}
-	}
-	if got, ok := CursorOf([]byte(twoArray + " ")).Raw(); !capped(got) || !ok {
-		t.Errorf("Raw view has capacity %d for length %d, want them equal", cap(got), len(got))
-	}
-}
-
-func TestCursorIterateArrayVisitsEachElementInOrder(t *testing.T) {
-	doc := ` [ 1 , "two" , {"t":[3]} , [] ] x`
-	got := cursorArray(doc)
-	if want := []string{"1", `"two"`, `{"t":[3]}`, emptyArray}; got.err != nil || !slices.Equal(got.raws, want) {
-		t.Errorf("CursorOf(%q).IterateArray saw %q, %v, want %q, nil", doc, got.raws, got.err, want)
-	}
-}
-
-func TestCursorIterateArrayCallsFnBeforeItSkips(t *testing.T) {
-	calls := 0
-	err := CursorOf(`[{"a":`).IterateArray(func(Cursor[string]) error {
-		calls++
-		return errStop
-	})
-	if !is(err, errStop) || calls != 1 {
-		t.Errorf("IterateArray = %v after %d calls, want errStop after 1", err, calls)
-	}
-}
-
-func TestCursorIterateArrayRefusesAFaultUpToTheCloser(t *testing.T) {
+func TestCursorReadsOnlyAsFarAsItsResultNeeds(t *testing.T) {
 	for _, tc := range []struct {
-		doc  string
-		saw  []string
-		kind error
+		name, open, shut string
+		read             func(c Cursor[string]) bool
 	}{
-		{"", nil, ErrMalformed}, {emptyObject, nil, ErrMalformed}, {`[`, []string{unread}, ErrMalformed},
-		{unclosedArray, []string{"1"}, ErrMalformed}, {cutArray, []string{"1", unread}, ErrMalformed},
-		{arrayGap, []string{"1"}, ErrMalformed}, {`[1,,2]`, []string{"1", unread}, ErrMalformed},
-		{`[x]`, []string{unread}, ErrMalformed}, {`[1}`, []string{"1"}, ErrMalformed},
+		{"FindMember of a long value", `{"a":"`, `"}`, func(c Cursor[string]) bool {
+			m, ok := c.FindMember("a")
+			return ok && m.Kind() == KindString
+		}},
+		{"FindElement of a long element", `["`, `"]`, func(c Cursor[string]) bool {
+			e, ok := c.FindElement(0)
+			return ok && e.Kind() == KindString
+		}},
+		{"FindElement at -1 of a long array", `["`, `"]`, func(c Cursor[string]) bool {
+			e, ok := c.FindElement(-1)
+			return !ok && zeroCursor(e)
+		}},
 	} {
-		if got := cursorArray(tc.doc); !is(got.err, tc.kind) || !slices.Equal(got.raws, tc.saw) {
-			t.Errorf("CursorOf(%q).IterateArray saw %q, %v, want %q, %v", tc.doc, got.raws, got.err, tc.saw,
-				tc.kind)
+		read := func(text string) func() {
+			c := CursorOf(tc.open + text + tc.shut)
+			return func() {
+				if !tc.read(c) {
+					t.Fatalf("%s gives a wrong result", tc.name)
+				}
+			}
 		}
+		assertCost(t, read("x"), read(strings.Repeat("x", decidedSpaces)), 1)
 	}
 }
 
-func TestCursorIterateArrayRefusesNull(t *testing.T) {
-	if got := cursorArray(litNull); !is(got.err, ErrMalformed) || got.raws != nil {
-		t.Errorf("CursorOf(%q).IterateArray saw %q, %v, want no element, ErrMalformed", litNull, got.raws, got.err)
+// Each document ends inside its first item, so a walk that skips the item before fn, or
+// goes on after fn's error, ends with another error.
+func TestCursorIterationsReturnTheErrorOfFnAtOnce(t *testing.T) {
+	calls := 0
+	stop := func() error { calls++; return errStop }
+	arrayErr := CursorOf(`[{"a":`).IterateArray(func(Cursor[string]) error { return stop() })
+	membersErr := CursorOf(`{"a":[`).IterateMembers(func(string, Cursor[string]) error { return stop() })
+	if !is(arrayErr, errStop) || !is(membersErr, errStop) || calls != 2 {
+		t.Errorf("IterateArray, IterateMembers = %v, %v after %d calls, want errStop twice after 2", arrayErr,
+			membersErr, calls)
 	}
 }
 
-func TestCursorIterateArrayReadsNothingPastTheCloser(t *testing.T) {
-	for _, doc := range []string{emptyArray + trailer, oneArray + trailer, `[1]]`} {
-		if err := cursorArray(doc).err; err != nil {
-			t.Errorf("CursorOf(%q).IterateArray = %v, want nil", doc, err)
-		}
-	}
-	a, _ := CursorOf(`{"a":[1],`).FindMember("a")
-	if err := a.IterateArray(func(Cursor[string]) error { return nil }); err != nil {
-		t.Errorf("IterateArray of the member a of {\"a\":[1], = %v, want nil", err)
-	}
-}
-
-func TestCursorIterateMembersDecodesNames(t *testing.T) {
-	doc := `{"plain":1,"caf\u00e9":"x","\ud83d\ude80":[],"":null,"x\"y":{"c":1}} x`
-	got := cursorMembers(doc)
-	names, raws, err := got.names, got.raws, got.err
-	wantNames := []string{plainText, cafe, "🚀", "", `x"y`}
-	wantRaws := []string{"1", quoted("x"), emptyArray, litNull, `{"c":1}`}
-	if err != nil || !slices.Equal(names, wantNames) || !slices.Equal(raws, wantRaws) {
-		t.Errorf("CursorOf(%q).IterateMembers saw %q, %q, %v, want %q, %q, nil", doc, names, raws, err,
-			wantNames, wantRaws)
-	}
-	data := []byte(`{"name":1}`)
-	err = CursorOf(data).IterateMembers(func(name []byte, _ Cursor[[]byte]) error {
+func TestCursorIterateMembersGivesACleanNameAsAView(t *testing.T) {
+	data := []byte(objectA1)
+	noError(t, CursorOf(data).IterateMembers(func(name []byte, _ Cursor[[]byte]) error {
 		if &name[0] != &data[2] || !capped(name) {
 			t.Errorf("name %q is not a capped view of the document", name)
 		}
 		return nil
-	})
-	noError(t, err)
-}
-
-func TestCursorIterateMembersRefusesARepeatAtItsLevel(t *testing.T) {
-	for _, tc := range []struct {
-		doc    string
-		before int
-	}{
-		{repeatedA, 1}, {escapedRepeat, 1}, {`{"\u00e9":1,"é":2}`, 1}, {"{\"\xff\":1,\"\\ufffd\":2}", 1},
-		{`{"x":{"a":1},"y":2,"x":3}`, 2}, {`{"a":1,"a":[`, 1},
-	} {
-		got := cursorMembers(tc.doc)
-		names, err := got.names, got.err
-		if !is(err, ErrDuplicateName) || len(names) != tc.before {
-			t.Errorf("CursorOf(%q).IterateMembers = %v after %d calls, want ErrDuplicateName after %d",
-				tc.doc, err, len(names), tc.before)
-		}
-	}
-	if err := cursorMembers(`{"a":{"a":1,"a":2},"b":{"a":3}}`).err; err != nil {
-		t.Errorf("IterateMembers of names repeated only in nested objects = %v, want nil", err)
-	}
-}
-
-func TestCursorIterateMembersCallsFnBeforeItSkips(t *testing.T) {
-	calls := 0
-	err := CursorOf(`{"a":[`).IterateMembers(func(string, Cursor[string]) error {
-		calls++
-		return errStop
-	})
-	if !is(err, errStop) || calls != 1 {
-		t.Errorf("IterateMembers = %v after %d calls, want errStop after 1", err, calls)
-	}
-}
-
-func TestCursorIterateMembersRefusesAFaultUpToTheCloser(t *testing.T) {
-	for _, tc := range []struct {
-		doc string
-		saw []string
-	}{
-		{"", nil}, {emptyArray, nil}, {`{`, nil}, {`{"a"`, nil}, {`{"a" 1}`, nil}, {`{a:1}`, nil},
-		{openMember, []string{unread}}, {cutMember, []string{"1"}}, {`{"a":1,}`, []string{"1"}},
-		{`{"a":1 "c":2}`, []string{"1"}}, {`{"a":x}`, []string{unread}}, {`{"\x":1}`, nil},
-	} {
-		if got := cursorMembers(tc.doc); !is(got.err, ErrMalformed) || !slices.Equal(got.raws, tc.saw) {
-			t.Errorf("CursorOf(%q).IterateMembers saw %q, %v, want %q, ErrMalformed", tc.doc, got.raws, got.err,
-				tc.saw)
-		}
-	}
-}
-
-func TestCursorIterateMembersReadsNothingPastTheCloser(t *testing.T) {
-	for _, doc := range []string{emptyObject + trailer, objectA1 + "}", `{"a":1} {`} {
-		if err := cursorMembers(doc).err; err != nil {
-			t.Errorf("CursorOf(%q).IterateMembers = %v, want nil", doc, err)
-		}
-	}
+	}))
 }
 
 func TestCursorAllocs(t *testing.T) {
-	data := []byte(`{"a":1,"result":{"content":[{"type":"text","text":"clean"}]}}`)
+	data := []byte(`{"a":"x\n","result":{"content":[{"type":"te\u0078t","text":"clean"}]}}`)
 	c := CursorOf(data)
 	result, _ := c.FindMember("result")
 	content, _ := result.FindMember("content")
@@ -420,33 +179,32 @@ func TestCursorRefusesWithoutReadingBeforeItsValue(t *testing.T) {
 
 func TestCursorCostIsLinear(t *testing.T) {
 	elements := func(n int) string { return "[" + strings.Repeat(`{"a":"x"},`, n) + "1]" }
-	run := func(doc string, read func(c Cursor[string]) bool) func() {
-		return func() {
-			if !read(CursorOf(doc)) {
-				t.Fatalf("a read of %.20q failed", doc)
+	object := func(n int) string { return manyMembers(n, -1) }
+	for _, tc := range []struct {
+		name string
+		doc  func(n int) string
+		read func(c Cursor[string], n int) bool
+	}{
+		{"FindElement", elements, func(c Cursor[string], n int) bool { _, ok := c.FindElement(n); return ok }},
+		{"Raw", elements, func(c Cursor[string], _ int) bool { _, ok := c.Raw(); return ok }},
+		{"IterateArray", elements, func(c Cursor[string], _ int) bool {
+			return c.IterateArray(func(Cursor[string]) error { return nil }) == nil
+		}},
+		{"FindMember", object, func(c Cursor[string], _ int) bool { _, ok := c.FindMember("z"); return !ok }},
+		{"IterateMembers", object, func(c Cursor[string], _ int) bool {
+			return c.IterateMembers(func(string, Cursor[string]) error { return nil }) == nil
+		}},
+	} {
+		run := func(n int) func() {
+			c := CursorOf(tc.doc(n))
+			return func() {
+				if !tc.read(c, n) {
+					t.Fatalf("%s gives a wrong result on %d items", tc.name, n)
+				}
 			}
 		}
+		assertCost(t, run(tailMembers), run(costScale*tailMembers), costScale)
 	}
-	reads := map[string]func(c Cursor[string]) bool{
-		"FindElement": func(c Cursor[string]) bool { _, ok := c.FindElement(tailMembers); return ok },
-		"Raw":         func(c Cursor[string]) bool { _, ok := c.Raw(); return ok },
-		"IterateArray": func(c Cursor[string]) bool {
-			return c.IterateArray(func(Cursor[string]) error { return nil }) == nil
-		},
-	}
-	for name, read := range reads {
-		t.Run(name, func(t *testing.T) {
-			assertCost(t, run(elements(tailMembers), read), run(elements(costScale*tailMembers), read), costScale)
-		})
-	}
-	find := func(c Cursor[string]) bool { _, ok := c.FindMember("z"); return !ok }
-	assertCost(t, run(manyMembers(tailMembers, -1), find), run(manyMembers(costScale*tailMembers, -1), find),
-		costScale)
-	iterate := func(c Cursor[string]) bool {
-		return c.IterateMembers(func(string, Cursor[string]) error { return nil }) == nil
-	}
-	assertCost(t, run(manyMembers(tailMembers, -1), iterate),
-		run(manyMembers(costScale*tailMembers, -1), iterate), costScale)
 }
 
 func ExampleCursor() {
@@ -526,8 +284,11 @@ func shallowMember(t *testing.T, data []byte, at int, name string) int {
 }
 
 // shallowElement returns where the shallow grammar starts the element at index of the
-// array at data[at], reading the elements before it, or -1.
+// array at data[at], reading the elements before it, or -1; at -1 stands for no value.
 func shallowElement(data []byte, at, index int) int {
+	if at < 0 {
+		return -1
+	}
 	found, n := -1, 0
 	_, err := shallowScan(data, at, '[', func(_ []byte, value, _ int) error {
 		if n != index {
@@ -572,6 +333,15 @@ func checkMember(t *testing.T, data []byte, c Cursor[[]byte], at int, name strin
 	return m, want
 }
 
+// checkElement is checkMember for FindElement(index).
+func checkElement(t *testing.T, data []byte, c Cursor[[]byte], at, index int) (e Cursor[[]byte], want int) {
+	t.Helper()
+	e, ok := c.FindElement(index)
+	want = shallowElement(data, at, index)
+	checkAt(t, fmt.Sprintf("FindElement(%d) at %d of %q", index, at, data), data, e, ok, want)
+	return e, want
+}
+
 // checkStdMember fails t unless FindMember(name) of c, a Cursor at the object raw that
 // encoding/json accepts, reads the value json.Decoder has first for name.
 func checkStdMember(t *testing.T, c Cursor[[]byte], raw []byte, name string) {
@@ -591,7 +361,9 @@ func checkStdMember(t *testing.T, c Cursor[[]byte], raw []byte, name string) {
 // FuzzCursorKind checks Kind at the top value and at a member's value against the kind
 // of the byte the shallow grammar starts the value with, and against encoding/json.
 func FuzzCursorKind(f *testing.F) {
-	for _, s := range []string{objectA1, ` "x`, `n`, "\t-", `{"a": [`, `{"a":}`, blank, `}`} {
+	for _, s := range []string{
+		objectA1, ` "x`, `n`, `tx`, `fx`, "\t-", `9x`, "\r\n" + cutArray, `{"a": [`, `{"a":}`, blank, `}`,
+	} {
 		f.Add([]byte(s), "a")
 	}
 	kinds := leadKinds()
@@ -613,34 +385,25 @@ func FuzzCursorKind(f *testing.F) {
 	})
 }
 
-// interleavedMembers returns documents whose brackets interleave below member a, each
-// with the member FindMember then looks up in a.
-func interleavedMembers() []struct{ doc, inner string } {
-	return []struct{ doc, inner string }{{`{"a":{"":[}]`, ""}, {`{"a":{"0":[}]`, "0"}}
-}
-
-func TestCursorFindMemberBelowInterleavedBrackets(t *testing.T) {
-	for _, s := range interleavedMembers() {
-		data := []byte(s.doc)
-		m, at := checkMember(t, data, CursorOf(data), refSpace(data, 0), "a")
-		checkMember(t, data, m, at, s.inner)
-	}
-}
-
 // FuzzCursorFindMember checks FindMember, one level down too, and Raw at what it finds
 // against the shallow grammar read from the Cursor's position on any input, and against
 // encoding/json at each object it accepts.
 func FuzzCursorFindMember(f *testing.F) {
-	f.Add([]byte(`{"a":{"b":"x\n"},"c":1}`), "a", "b")
-	f.Add([]byte(repeatedA), "a", "a")
-	f.Add([]byte(`{"a":{"b":1,`), "a", "b")
-	f.Add([]byte(`{"café":[{"b":2}]}`), cafe, "b")
-	f.Add([]byte(`{"a":"\ud800"}`), "a", "")
-	f.Add([]byte(`{"a": `), "a", "")
-	f.Add([]byte(`[[0]]`), "[", "")
-	for _, s := range interleavedMembers() {
-		f.Add([]byte(s.doc), "a", s.inner)
+	for _, s := range []string{
+		`{"a":{"b":"x\n"},"c":1}`, `{"c":{"a":"}"},"a":{"b":2}}`, `{"a":{"b":1,`, `{"a":{"b":2} x`, `{"a":{"b":2 x`,
+		`{"a":"x`, `{"a":tru`, `{"a":[`, `{"a":}`, `{"a": `, `{"a":"\ud800"}`, `{"a":{"":[}]`, `{"a":{"b":[}]`,
+		"", emptyArray, `"a"`, emptyObject, `{`, `{x:1,"a":1}`, "{\"x\n\":1,\"a\":1}", `{"x" 1,"a":1}`, `{"x":}`,
+		`{"x":[1,"a":1}`, `{"x":1 "a":1}`, `{"x":1}`, `{"x":1,}`,
+	} {
+		f.Add([]byte(s), "a", "b")
+		f.Add([]byte(s), "a", "")
 	}
+	for _, name := range []string{cafe, `b"`, replacement, "\xff"} {
+		f.Add([]byte("{\"caf\\u00e9\":1,\"b\\\"\":2,\"\xff\":3}"), name, "")
+	}
+	f.Add([]byte(`{"café":[{"b":2}]}`), cafe, "b")
+	f.Add([]byte(repeatedA), "a", "a")
+	f.Add([]byte(`[[0]]`), "[", "")
 	f.Fuzz(func(t *testing.T, data []byte, outer, inner string) {
 		m, at := checkMember(t, data, CursorOf(data), refSpace(data, 0), outer)
 		checkMember(t, data, m, at, inner)
@@ -656,16 +419,18 @@ func FuzzCursorFindMember(f *testing.F) {
 // FuzzCursorFindElement checks FindElement and Raw at what it finds against the shallow
 // grammar on any input, and against encoding/json on valid input.
 func FuzzCursorFindElement(f *testing.F) {
-	f.Add([]byte(`[1,"two",{"3":3}]`), 2)
-	f.Add([]byte(emptyArray), 0)
-	f.Add([]byte(oneArray), -1)
-	f.Add([]byte(`[1,2,]`), 1)
-	f.Add([]byte(`[[1,,2],3`), 1)
-	f.Add([]byte(`[1, `), 1)
+	for i := range 5 {
+		f.Add([]byte(` [ 1 , "two" , [ 3, 4, [5]] ] x`), i-1)
+	}
+	for _, s := range []string{
+		"", blank, emptyArray, `{"1":1}`, unclosedArray, arrayGap, `[:1]`, `[x,1]`, cutArray, `[1, `, `[1,[`,
+		`[1,2,]`, `[[1,,2],3`,
+	} {
+		f.Add([]byte(s), 1)
+	}
 	f.Fuzz(func(t *testing.T, data []byte, index int) {
-		e, ok := CursorOf(data).FindElement(index)
-		checkAt(t, fmt.Sprintf("FindElement(%d) of %q", index, data), data, e, ok,
-			shallowElement(data, refSpace(data, 0), index))
+		e, at := checkElement(t, data, CursorOf(data), refSpace(data, 0), index)
+		checkElement(t, data, e, at, index)
 		var std []json.RawMessage
 		if !json.Valid(data) || json.Unmarshal(data, &std) != nil {
 			return
@@ -681,7 +446,8 @@ func FuzzCursorFindElement(f *testing.F) {
 // value, and against encoding/json on valid input.
 func FuzzCursorRaw(f *testing.F) {
 	for _, s := range []string{
-		bracketsOnly, ` 1 x`, `"a\"b"]`, unclosedArray, `fals`, `{"a":[1,"]"]}`, blank, "\"\xc3\"",
+		` 1 x`, "\t\r\n" + objectA1, `"a\"b"]`, `null}`, `[1 2] ,`, bracketsOnly, `{"a":[1,"]"]}`, "\"\xc3\"",
+		blank, `x`, `-`, `fals`, `"cut`, `"\x"`, unclosedArray, cutMember,
 	} {
 		f.Add([]byte(s))
 	}
@@ -737,8 +503,8 @@ func checkIteration(t *testing.T, data string, opener byte, got sawItems) {
 // and against encoding/json on valid input.
 func FuzzCursorIterateArray(f *testing.F) {
 	for _, s := range []string{
-		`[1,"two",{"3":3}]`, emptyArray + trailer, `[1,,2]`, oneArray + trailer, `[[1,2],"\ud800"`, `[`,
-		`[{[}]`, `[{]}`, litNull,
+		` [ 1 , "two" , {"3":[3]} , [] ] x`, emptyArray + trailer, oneArray + trailer, `[1]]`, "", emptyObject, litNull,
+		`[`, unclosedArray, cutArray, arrayTrail, arrayGap, `[1,,2]`, `[x]`, `[1}`, `[[1,2],"\ud800"`, `[{[}]`, `[{]}`,
 	} {
 		f.Add(s)
 	}
@@ -761,8 +527,12 @@ func FuzzCursorIterateArray(f *testing.F) {
 // input, and against encoding/json on valid input.
 func FuzzCursorIterateMembers(f *testing.F) {
 	for _, s := range []string{
-		escapedRepeat, `{"x":{"y":1}}`, `{"a":1,"a":[}`, `{"m":[,],"m":1}`,
-		manyMembers(manyNames, documentedInlineNames), objectA1 + trailer, openMember, `{"a":0,"a":`, `{"":[}]`,
+		` { "plain" : 1 , "caf\u00e9":"x","\ud83d\ude80":[],"":null,"x\"y":{"c":1} } x`, emptyObject + trailer,
+		objectA1 + "}",
+		repeatedA, escapedRepeat, `{"\u00e9":1,"é":2}`, "{\"\xff\":1,\"\\ufffd\":2}", `{"x":{"a":1},"y":2,"x":3}`,
+		`{"a":{"a":1,"a":2},"b":{"a":3}}`, `{"a":1,"a":[}`, `{"a":0,"a":`, `{"m":[,],"m":1}`,
+		manyMembers(manyNames, documentedInlineNames), "", litNull, emptyArray, `{`, `{"a"`, `{"a" 1}`, `{a:1}`,
+		openMember, cutMember, `{"a":1,}`, `{"a":1 "c":2}`, `{"a":x}`, `{"\x":1}`, `{"":[}]`,
 	} {
 		f.Add(s)
 	}
