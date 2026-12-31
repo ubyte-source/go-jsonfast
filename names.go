@@ -1,5 +1,7 @@
 package jsonfast
 
+import "hash/fnv"
+
 // A nameSet holds inlineNames names in a table of twice as many slots, so the
 // table is at most half full and a probe stays short.
 const (
@@ -10,13 +12,6 @@ const (
 // keptSpillNames is the most names a map may have held for reset to keep it:
 // clearing a map takes time in proportion to its capacity.
 const keptSpillNames = 1 << 10
-
-// The offset basis and the prime of FNV-1a, the hash that picks the slot where
-// the probe for a name starts.
-const (
-	fnvOffset = 14695981039346656037
-	fnvPrime  = 1099511628211
-)
 
 // nameSet is a set of decoded member names: an object's, or FlattenObject's leaves.
 // The first names live inline behind a seedless hash, since a table this small
@@ -77,13 +72,11 @@ func (s *nameSet) insert(name string, k uint64) {
 	s.slots[k] = s.n
 }
 
-// slotOf returns the slot where the probe for name starts.
+// slotOf returns the slot where the probe for name starts, picked by FNV-1a.
 func slotOf(name string) uint64 {
-	h := uint64(fnvOffset)
-	for i := range len(name) {
-		h = (h ^ uint64(name[i])) * fnvPrime
-	}
-	return h % nameSlots
+	h := fnv.New64a()
+	_, _ = h.Write(bytesOf(name))
+	return h.Sum64() % nameSlots
 }
 
 // openObjects holds the name sets of the objects open in a walk, the innermost last,

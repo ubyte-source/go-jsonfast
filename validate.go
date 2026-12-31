@@ -62,10 +62,8 @@ func walkBytes(d []byte, maxDepth int, fn func(s []byte) error) error {
 		switch {
 		case !ok:
 			return ErrMalformed
-		case i == endOfValue && skipWS(d, w.i) != len(d):
-			return ErrMalformed
 		case i == endOfValue:
-			return nil
+			return walkFault(d, w.i)
 		}
 		v, end, ok := a.strictToken(d, i)
 		if !ok {

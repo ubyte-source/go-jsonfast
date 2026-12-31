@@ -210,7 +210,7 @@ func runeAt(data []byte, i int) (r rune, n int) {
 // shortEscape returns the byte that the two-byte escape at data[j] stands for,
 // or 0 when none starts there: \u takes four hex digits, which runeAt reads.
 func shortEscape(data []byte, j int) byte {
-	if data[j] != '\\' || j+1 == len(data) || data[j+1] == 'u' {
+	if data[j] != '\\' || j+1 == len(data) {
 		return 0
 	}
 	return unescapeByte(data[j+1])
