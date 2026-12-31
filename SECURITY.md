@@ -32,17 +32,22 @@ untrusted peers. It defends against:
 ## Implemented Defenses
 
 - **Depth bound.** `ValidUTF8`, `WalkStrings`, `WalkTokens`, `IterateObject`
-  and `IterateDocument` walk iteratively under the caller's `maxDepth`, one bit
-  of state per level, so no input grows the stack; `MaxDepth` (10000) is the
-  bound of `encoding/json`. The other `Iterate*` and the `Find*` scanners walk
-  one level and skip nested containers with a counter. `FlattenObject` accepts
-  at most 64 levels of nesting, arrays included. `DecodeValue` decodes each
-  value once, in the walk that checks the document by the `ValidUTF8` rule,
-  and keeps the containers it is inside on a stack of its own, so no
-  `maxDepth` lets input grow the goroutine stack. The value writers keep the
-  containers they write on a stack of their own too, and write `null` for one
-  nested deeper than `MaxDepth` and for one already open on its own path, so a
-  cycle ends where it closes.
+  and `IterateDocument` walk iteratively under the caller's `maxDepth`, so no
+  input grows the stack: they keep one bit of state per level and, in
+  `WalkTokens` and `IterateDocument`, a name set of about 600 bytes for each
+  open object, 7 MB at `MaxDepth`. That bound (10000) is the one of
+  `encoding/json`. The other `Iterate*` and the `Find*` scanners walk one level
+  and skip nested containers with a counter. `FlattenObject` accepts at most 64
+  levels of nesting, arrays included. `DecodeValue` decodes each value once, in
+  the walk that checks the document by the `ValidUTF8` rule, and keeps the
+  containers it is inside on a stack of its own, so no `maxDepth` lets input
+  grow the goroutine stack. The value writers keep the containers they write on
+  a stack of their own too, and write `null` for one nested deeper than
+  `MaxDepth`, counted from the value and not from the document, and for one
+  already open on its own path, so a cycle ends where it closes. They write a
+  container once for each path that reaches it, up to n! times for n that name
+  one another: a value that `DecodeValue` built has no such link, and one built
+  by hand must hold none.
 - **Strict grammar.** `ValidUTF8(data, MaxDepth)` accepts what `json.Valid`
   accepts, one value, whitespace around it, no trailing content, the eight
   short escapes and `\uXXXX` only, and no raw control byte in a string, but
@@ -50,15 +55,15 @@ untrusted peers. It defends against:
   `WalkStrings`, `WalkTokens`, `IterateObject` and `IterateDocument` reject, so
   every string they pass decodes without a U+FFFD substitute; `WalkStrings`
   fails closed on anything else.
-- **Walks check what they skip, one level deep.** The other `Iterate*` and
-  the `Find*` scanners check strings, with the same escape rule, numbers and
+- **Walks check what they skip, one level deep.** The other `Iterate*` and the
+  `Find*` scanners check strings, with the same escape rule, numbers and
   literals in full. A nested array or object is skipped by counting only its
-  own opener and closer, so `[{]` passes as a value. Check an untrusted object
-  once with `IterateObject`, or any other value with `ValidUTF8`, before
-  walking it further. A walk that fails, `WalkStrings`, `WalkTokens`,
-  `IterateObject` and `DecodeValue` included, may have called its callback on
-  the items before the fault, so a callback defers its effects until the walk
-  returns nil.
+  own opener and closer, past strings checked like the others, so `[{]` passes
+  as a value. Check an untrusted object once with `IterateObject`, or any
+  other value with `ValidUTF8`, before walking it further. A walk that fails,
+  `WalkStrings`, `WalkTokens`, `IterateObject` and `DecodeValue` included, may
+  have called its callback on the items before the fault, so a callback defers
+  its effects until the walk returns nil.
 - **A Cursor reads only what its result needs.** A `Cursor` checks the bytes
   it reads by the same rules, stops at a match without reading the value it
   finds, and, in a checked document, reads nothing past its value, so it
@@ -81,14 +86,17 @@ untrusted peers. It defends against:
   first 32 names sit in a table that bounds every probe, so a crafted set of
   names costs at most a few hundred comparisons; later names go to a map with
   a random seed. `DecodeValue` refuses a repeated name at any depth, each
-  object's names in a map, and so does `FlattenObject`, which also refuses two
-  leaves whose names decode alike; its name sets are tables like that one.
-  `IterateDocument`, `IterateObject` in every other respect, also checks the
-  names of every object nested in a member's value that way, and `WalkTokens`
-  the names of every object it walks. A Cursor's `IterateMembers` refuses a
-  repeat among the members of its own object, with the name set and chunks of
-  `IterateMembers`. `IterateFields` and the `FindMember` function and method
-  do not check, and `FindMember` returns the first match.
+  object's names in a map, and so does `FlattenObject` in an object, which
+  also refuses two leaves whose names decode alike; its name sets are tables
+  like that one. It compares names within one call and not with the fields
+  that the Builder holds, so untrusted data belongs in an object of its own,
+  and none of an array or a scalar, which writes nothing. `IterateDocument`,
+  `IterateObject` in every other respect, also checks the names of every
+  object nested in a member's value that way, and `WalkTokens` the names of
+  every object it walks. A Cursor's `IterateMembers` refuses a repeat among
+  the members of its own object, with the name set and chunks of
+  `IterateMembers`. `IterateFields`, `WalkStrings` and the `FindMember`
+  function and method do not check, and `FindMember` returns the first match.
 - **No allocation on hostile numbers.** `DecodeInt64` and `DecodeUint64`
   reject a value past their range without allocating, and `DecodeFloat64` and
   `DecodeFloat32` reject a magnitude past their range before `strconv` would
@@ -106,13 +114,13 @@ untrusted peers. It defends against:
   `encoding/binary`.
 - **Errors.** `ErrMalformed` and `ErrDuplicateName` are bare sentinels that
   carry no input bytes.
-- **Output.** The Builder escapes every name and value it takes as a Go
-  string, writes U+FFFD for each invalid UTF-8 byte and `null` for NaN and
-  ±Inf, and builds a `FieldKey` only through `NewFieldKey`, which escapes the
-  name once. `FlattenObject` embeds JSON only when `ValidUTF8` accepts it,
-  compacted, so it writes no newline, invalid UTF-8 or lone surrogate escape.
-  No writer of member names from its input, `FlattenObject` and the value
-  writers, writes a name twice: keys that differ only in bytes written as
+- **Output.** The Builder escapes every name and value it takes as a Go string,
+  writes U+FFFD for each invalid UTF-8 byte and `null` for NaN and ±Inf, and
+  builds a `FieldKey` only through `NewFieldKey`, which escapes the name once.
+  `FlattenObject` embeds JSON only when `ValidUTF8` accepts it, compacted, so
+  it writes no newline, invalid UTF-8 or lone surrogate escape. No call of a
+  writer of member names from its input, `FlattenObject` and the value writers,
+  writes a name twice in an object: keys that differ only in bytes written as
   U+FFFD are written once. The value writers write a number's text as it is
   only when `IsNumber` accepts it, and as a string otherwise. `AppendRaw`,
   `AppendRawString`, `AddRawJSONField`, `AddRawJSONFieldKey`,
@@ -129,9 +137,9 @@ untrusted peers. It defends against:
 | Validator memory | 256 levels inline, then one bit per level reached, in a spill that grows with the depth |
 | `IterateMembers`, `IterateObject` and `IterateDocument` name set | 32 names inline, then one map keyed by the name views |
 | `Cursor.IterateMembers` names | the name set and decoded-name chunks of `IterateMembers`, for the object at the cursor |
-| `IterateDocument` nested name sets | one for each object open inside a member's value: 2 inline, then heap stacks that grow with the depth; decoded nested names take chunks of their own, apart from the member names, and give their room back when their object closes; a set reuses the map of the set closed at its level, cleared, when it held at most 1024 names, and drops a larger one |
+| `IterateDocument` nested name sets | one for each object open inside a member's value: 2 inline, then heap stacks that grow with the depth, about 600 bytes a level; decoded nested names take chunks of their own, apart from the member names, and give their room back when their object closes; a set reuses the map of the set closed at its level, cleared, when it held at most 1024 names, and drops a larger one |
 | Decoded strings of `IterateStringArray` and `WalkStrings` | chunks that start at the first string to decode; a new chunk takes the rest of the document up to 4 KiB, twice the last chunk or the string it must hold, whichever is most |
-| `WalkTokens` name sets | one for each open object: 2 inline, then a heap stack that grows with the depth; 32 names inline each, then one map keyed by the name views; a set reuses the map of the set closed at its level, cleared, when it held at most 1024 names, and drops a larger one |
+| `WalkTokens` name sets | one for each open object: 2 inline, then a heap stack that grows with the depth, about 600 bytes a level; 32 names inline each, then one map keyed by the name views; a set reuses the map of the set closed at its level, cleared, when it held at most 1024 names, and drops a larger one |
 | Decoded names of `IterateMembers`, `IterateObject`, `IterateDocument`, `FlattenObject` and `WalkTokens` | the same chunks, for the names, and a second sequence of them for the nested names of `IterateDocument` and the names of objects of `FlattenObject`; `FlattenObject` keeps its leaf names for the call, the names of an object inside a leaf give their room back when it closes, and those of the objects outside the leaves when the object that holds them closes |
 | `FlattenObject` depth | 64 levels, arrays included |
 | `FlattenObject` leaf names | 32 names inline, then one map keyed by the name views |
@@ -139,7 +147,7 @@ untrusted peers. It defends against:
 | `DecodeValue` stack use | constant: 16 open containers inline, then a heap stack that grows with the depth |
 | Decoded strings of `DecodeValue` | the same chunks, for every string of a byte slice input and the escaped ones of a string input |
 | Value writers stack use | constant: 16 open containers and 32 keys inline, then heap stacks that grow with the depth |
-| Value writers depth | `MaxDepth` containers; a deeper one, or one open on its own path, is written as `null` |
+| Value writers depth | `MaxDepth` containers, counted from the value; a deeper one, or one open on its own path, is written as `null` |
 | Builder pool | Builders whose buffer capacity is at most 256 KiB are kept |
 | BatchWriter pool | writers whose buffer capacity is at most 4 MiB are kept |
 

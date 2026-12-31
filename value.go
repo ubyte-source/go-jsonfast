@@ -13,9 +13,9 @@ type valueDecoder[T Text] struct {
 	views    bool // decoded strings may alias data, which is immutable
 }
 
-// DecodeValue decodes data as encoding/json decodes into an any, each number by
-// number, which must not be nil and may see numbers before a fault: ErrMalformed
-// unless ValidUTF8(data, maxDepth), else ErrDuplicateName when a name repeats.
+// DecodeValue decodes data as encoding/json does into an any, each number by number,
+// not nil, which may see some before a fault: ErrMalformed unless ValidUTF8(data,
+// maxDepth), else ErrDuplicateName at a repeat. A string kept keeps others: clone it.
 func DecodeValue[T Text](data T, maxDepth int, number func(raw T) any) (any, error) {
 	d := bytesOf(data)
 	vd := valueDecoder[T]{number: number, data: d, views: reflect.TypeFor[T]().Kind() == reflect.String}

@@ -11,17 +11,15 @@ import (
 	"unicode/utf8"
 )
 
-// AddValueElement writes v as the next element: string, bool, int, int64, uint64 and
-// float64 as their Element writers, map[string]any by key, []any in order, others as
-// text(v) reports, raw if IsNumber; null for the rest, for cycles and past MaxDepth.
+// AddValueElement writes the element v, a container once per path to it: string, bool,
+// int, int64, uint64, float64 as Element writers do, map[string]any by key, []any,
+// others as text(v) says, raw if IsNumber; null for the rest, cycles and past MaxDepth.
 func (b *Builder) AddValueElement(v any, text func(v any) (string, bool)) {
 	b.sep()
 	b.appendValue(v, text)
 }
 
-// AddValueField writes "name":v with name escaped: string, bool, int, int64, uint64
-// and float64 as their Field writers, map[string]any by key, []any in order, others as
-// text(v) reports, raw if IsNumber; null for the rest, for cycles and past MaxDepth.
+// AddValueField writes "name":v with name escaped, and v as AddValueElement writes it.
 func (b *Builder) AddValueField(name string, v any, text func(v any) (string, bool)) {
 	b.fieldKey(name)
 	b.appendValue(v, text)
