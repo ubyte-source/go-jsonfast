@@ -227,6 +227,9 @@ func misreadNumbers(limit int) []misreadNumber {
 	tiny := func(zeros int, exp string) string { return fmt.Sprintf("0.%s1%s", digits('0', zeros), exp) }
 	const half = "9007199254740993" // 2^53+1, halfway between two float64 values
 	const pastHalf = half + ".0001" // the short form of the long texts just past half
+	// half32 is 2^24+1, halfway between two float32 values: just past it, a float64 in
+	// between rounds the value to half32 first and then down.
+	const half32, pastHalf32 = "16777217", "16777217.0000000001"
 	// halfPast writes half and a 1 as n digits before the point, scaled down to just
 	// past half: a halfway case past 19 digits, which strconv rounds on its slow path.
 	halfPast := func(n int) string {
@@ -256,6 +259,7 @@ func misreadNumbers(limit int) []misreadNumber {
 		{half + digits('0', pastPoint) + "1e-901", pastHalf},
 		{negative(half + digits('0', pastPoint) + "1e-901"), negative(pastHalf)},
 		{half + digits('0', pastPoint) + ".1e-900", pastHalf},
+		{half32 + digits('0', pastPoint) + "1e-901", pastHalf32},
 		{tie.String() + digits('0', pastPoint) + "e-1975", tie.String() + "e-1075"},
 		{tenTo(pastPoint) + "." + digits('0', manyDigits) + "e-890", "1e+10"},
 		{negative(digits('9', pastPoint)) + "e-99999", "-0.0"},

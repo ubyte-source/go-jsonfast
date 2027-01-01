@@ -267,18 +267,19 @@ func TestBuilderAddValueElementAllocs(t *testing.T) {
 		1e9, math.Pi, math.SmallestNonzeroFloat32, math.NaN(), map[string]any{"b": 1, "a": []any{}},
 	}
 	full, wide := keyedMap(documentedValueKeys), keyedMap(documentedValueKeys+1)
+	widest := keyedMap(8 * documentedValueKeys)
 	fits := any(map[string]any{})
 	for range documentedOpenValues - 1 {
 		fits = []any{fits}
 	}
 
 	b := New(0)
-	// Keys past the inline ones spill once; frames past theirs spill once and take
-	// their buckets.
+	// Keys past the inline ones spill once, however many; frames past theirs spill once
+	// and take their buckets.
 	for _, tc := range []struct {
 		v      any
 		allocs float64
-	}{{every, 0}, {fits, 0}, {full, 0}, {wide, 1}, {[]any{fits}, 2}} {
+	}{{every, 0}, {fits, 0}, {full, 0}, {wide, 1}, {widest, 1}, {[]any{fits}, 2}} {
 		assertAllocs(t, tc.allocs, func() {
 			b.Reset()
 			b.AddValueElement(tc.v, numberText)
